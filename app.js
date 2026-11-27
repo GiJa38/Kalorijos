@@ -502,7 +502,6 @@ const app = {
     setupNavigation() {
         const navItems = document.querySelectorAll('.nav-item');
         const views = document.querySelectorAll('.view-section');
-        const fab = document.getElementById('fabQuickAdd');
 
         navItems.forEach(item => {
             item.addEventListener('click', () => {
@@ -517,11 +516,6 @@ const app = {
                 const targetView = document.getElementById(targetId);
                 targetView.classList.remove('hidden');
                 targetView.classList.add('active');
-
-                // Rodyti FAB tik Suvestinėje ir Virtuvėje
-                if (fab) {
-                    fab.classList.toggle('hidden', targetId === 'view-profile' || targetId === 'view-history');
-                }
 
                 if (targetId === 'view-history') {
                     this.renderHistory();
@@ -1736,56 +1730,56 @@ const app = {
         const countTag = document.getElementById('todayMealsCountTag');
         if (countTag) countTag.innerText = items.length;
 
+        if (items.length === 0) {
+            container.innerHTML = '<div class="empty-state">Dar nieko nesuvalgėte.</div>';
+            return;
+        }
+
         const grouped = { breakfast: [], lunch: [], dinner: [], snack: [] };
         items.forEach(item => {
             const slot = this.inferMealSlot(item);
             grouped[slot].push(item);
         });
 
-        container.innerHTML = this.mealSlotsMeta.map(slotMeta => {
-            const slotItems = grouped[slotMeta.key];
-            const slotKcal = Math.round(slotItems.reduce((s, i) => s + (i.kcal || 0), 0));
+        container.innerHTML = this.mealSlotsMeta
+            .filter(slotMeta => grouped[slotMeta.key].length > 0)
+            .map(slotMeta => {
+                const slotItems = grouped[slotMeta.key];
+                const slotKcal = Math.round(slotItems.reduce((s, i) => s + (i.kcal || 0), 0));
 
-            const itemsHtml = slotItems.length > 0
-                ? `<ul class="meal-slot-items">
-                    ${slotItems.map(item => `
-                        <li class="consumed-item-row">
-                            <div class="consumed-item-main" onclick="app.openEditConsumedModal(${item.id})">
-                                <div class="consumed-item-name">${this.escapeHtml(item.name)}</div>
-                                <div class="consumed-item-meta">
-                                    ${this.escapeHtml(item.displayAmount || Math.round(item.weight || 0) + 'g')} · B:${Math.round((item.protein || 0) * 10) / 10} R:${Math.round((item.fat || 0) * 10) / 10} A:${Math.round((item.carbs || 0) * 10) / 10} S:${Math.round((item.fiber || 0) * 10) / 10}
-                                </div>
+                return `
+                    <div class="meal-slot-block">
+                        <div class="meal-slot-header">
+                            <div class="meal-slot-title">
+                                <span class="material-icons-round">${slotMeta.icon}</span>
+                                <span>${slotMeta.label}</span>
                             </div>
-                            <div class="consumed-item-right">
-                                <div style="font-weight: 600; font-size: 13px; color: var(--primary); margin-right: 2px;">${Math.round(item.kcal || 0)}</div>
-                                <button class="icon-btn" style="padding: 4px;" onclick="app.openEditConsumedModal(${item.id})" title="Redaguoti">
-                                    <span class="material-icons-round" style="font-size: 17px;">edit</span>
-                                </button>
-                                <button class="icon-btn" style="padding: 4px;" onclick="app.deleteConsumedItem(${item.id})" title="Pašalinti">
-                                    <span class="material-icons-round" style="color: var(--danger); font-size: 17px;">close</span>
-                                </button>
-                            </div>
-                        </li>
-                    `).join('')}
-                </ul>`
-                : '';
-
-            return `
-                <div class="meal-slot-block">
-                    <div class="meal-slot-header">
-                        <div class="meal-slot-title">
-                            <span class="material-icons-round">${slotMeta.icon}</span>
-                            <span>${slotMeta.label}</span>
-                            <span class="meal-slot-kcal">${slotKcal > 0 ? `· ${slotKcal} kcal` : ''}</span>
+                            <span class="meal-slot-kcal">${slotKcal} kcal</span>
                         </div>
-                        <button class="meal-slot-add-btn" onclick="app.openQuickAddModal('${slotMeta.key}')" title="Pridėti į ${slotMeta.label.toLowerCase()}">
-                            <span class="material-icons-round" style="font-size: 16px;">add</span>
-                        </button>
+                        <ul class="meal-slot-items">
+                            ${slotItems.map(item => `
+                                <li class="consumed-item-row">
+                                    <div class="consumed-item-main" onclick="app.openEditConsumedModal(${item.id})">
+                                        <div class="consumed-item-name">${this.escapeHtml(item.name)}</div>
+                                        <div class="consumed-item-meta">
+                                            ${this.escapeHtml(item.displayAmount || Math.round(item.weight || 0) + 'g')} · B:${Math.round((item.protein || 0) * 10) / 10} R:${Math.round((item.fat || 0) * 10) / 10} A:${Math.round((item.carbs || 0) * 10) / 10} S:${Math.round((item.fiber || 0) * 10) / 10}
+                                        </div>
+                                    </div>
+                                    <div class="consumed-item-right">
+                                        <div style="font-weight: 600; font-size: 13px; color: var(--primary); margin-right: 2px;">${Math.round(item.kcal || 0)}</div>
+                                        <button class="icon-btn" style="padding: 4px;" onclick="app.openEditConsumedModal(${item.id})" title="Redaguoti">
+                                            <span class="material-icons-round" style="font-size: 17px;">edit</span>
+                                        </button>
+                                        <button class="icon-btn" style="padding: 4px;" onclick="app.deleteConsumedItem(${item.id})" title="Pašalinti">
+                                            <span class="material-icons-round" style="color: var(--danger); font-size: 17px;">close</span>
+                                        </button>
+                                    </div>
+                                </li>
+                            `).join('')}
+                        </ul>
                     </div>
-                    ${itemsHtml}
-                </div>
-            `;
-        }).join('');
+                `;
+            }).join('');
     },
 
     findPreviousDayWithItems(beforeDateStr) {

@@ -19,7 +19,7 @@
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('sw.js?v=3.1').then((reg) => {
+                navigator.serviceWorker.register('sw.js?v=3.2').then((reg) => {
                     console.log('SW registruotas:', reg.scope);
                 }).catch((err) => {
                     console.log('SW klaida:', err);
@@ -39,7 +39,7 @@
     <!-- Chart.js -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 
-    <link rel="stylesheet" href="style.css?v=3.1">
+    <link rel="stylesheet" href="style.css?v=3.2">
     <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 </head>
 
@@ -153,9 +153,6 @@
                             <span id="dayMealsHeading">Šiandien suvalgyta</span>
                             <span id="todayMealsCountTag" class="count-badge">0</span>
                         </h3>
-                        <button id="repeatYesterdayBtn" class="subtle-action-btn" onclick="app.repeatYesterdayMeals()" title="Kopijuoti ankstesnės dienos valgius">
-                            <span class="material-icons-round" style="font-size: 15px;">history</span> Kartoti vakar
-                        </button>
                     </div>
                     <div id="todayMealsContainer" class="meals-grouped-container">
                         <!-- Meal slots rendered dynamically by JS -->
@@ -525,16 +522,11 @@
                     <button class="btn btn-primary w-100" style="background: var(--danger);" onclick="app.resetApp()">Ištrinti ir atstatyti programėlę</button>
                 </div>
                 <div style="text-align: center; font-size: 11px; color: var(--text-muted); margin-top: 20px; opacity: 0.5;">
-                    Programėlės versija: 3.1
+                    Programėlės versija: 3.2
                 </div>
             </section>
 
         </main>
-
-        <!-- Floating Quick Add Button -->
-        <button id="fabQuickAdd" class="fab-btn" onclick="app.openQuickAddModal()" title="Greitai pridėti maistą">
-            <span class="material-icons-round">add</span>
-        </button>
 
         <!-- Bottom Navigation -->
         <nav class="bottom-nav">
@@ -1177,7 +1169,7 @@
     <!-- Toast Notification Container -->
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="app.js?v=3.1"></script>
+    <script src="app.js?v=3.2"></script>
 </body>
 
 </html>
