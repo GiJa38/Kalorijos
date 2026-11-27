@@ -19,7 +19,7 @@
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('sw.js?v=2.1').then((reg) => {
+                navigator.serviceWorker.register('sw.js?v=3.0').then((reg) => {
                     console.log('SW registruotas:', reg.scope);
                 }).catch((err) => {
                     console.log('SW klaida:', err);
@@ -39,7 +39,7 @@
     <!-- Chart.js -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 
-    <link rel="stylesheet" href="style.css?v=2.1">
+    <link rel="stylesheet" href="style.css?v=3.0">
     <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 </head>
 
@@ -64,60 +64,51 @@
             <!-- VIEW: SUMMARY -->
             <section id="view-summary" class="view-section active">
 
-                <div class="progress-container" style="margin-bottom: 20px;">
-                    <div class="circular-progress">
-                        <div class="progress-value">
-                            <span id="caloriesRemaining">0</span>
-                            <small>Liko kcal</small>
-                        </div>
+                <!-- Date Switcher -->
+                <div class="date-switcher glass-card">
+                    <button class="icon-btn date-nav-btn" onclick="app.changeDate(-1)" title="Ankstesnė diena">
+                        <span class="material-icons-round">chevron_left</span>
+                    </button>
+                    <div class="date-switcher-center">
+                        <span id="selectedDateLabel" class="date-switcher-label">Šiandien</span>
+                        <button id="backToTodayBtn" class="today-pill hidden" onclick="app.goToToday()">Grįžti į šiandien</button>
                     </div>
-                    <div class="text-center"
-                        style="font-size: 14px; color: var(--text-muted); margin-top: -15px; margin-bottom: 15px;">
-                        <div style="margin-bottom: 4px;">
-                            Bazinė norma <em>(su tikslu)</em>: <strong id="summaryBaseGoal"
-                                style="color: var(--text-main);">0</strong> kcal
-                            <span id="summaryBonus" style="color: var(--success); display: none;">
-                                + <span id="summaryBonusValue">0</span> kcal aktyvumas
-                            </span>
-                        </div>
-                        <div style="font-size: 12px; opacity: 0.7;">
-                            Svorio palaikymui: <span id="summaryMaintenanceGoal">0</span> kcal
-                        </div>
-                    </div>
-                </div>
-
-                <div class="glass-card row text-center" style="margin-bottom: 20px; padding: 15px;">
-                    <div class="col" style="border-right: 1px solid var(--glass-border);">
-                        <div style="font-size: 12px; color: var(--text-muted)">Suvartota (Maistas)</div>
-                        <strong id="caloriesConsumed" style="font-size: 20px; color: var(--primary);">0</strong>
-                        <small>kcal</small>
-                    </div>
-                    <div class="col" style="display: flex; flex-direction: column; align-items: center; justify-content: center;">
-                        <div style="font-size: 11px; color: var(--text-muted)">Sudeginta (Treniruotė)</div>
-                        <div style="display: flex; align-items: center; justify-content: center; gap: 4px; margin-top: 4px;">
-                            <span class="material-icons-round" style="color: var(--success); font-size: 16px;">fitness_center</span>
-                            <input type="number" id="todayTraining" placeholder="0" min="0" oninput="app.updateTrainingKcal()" 
-                                style="width: 65px; text-align: center; border: none; background: rgba(255,255,255,0.08); color: var(--success); font-size: 18px; font-weight: bold; padding: 4px; border-radius: var(--radius-sm); outline: none; margin: 0;">
-                            <span style="font-size: 12px; color: var(--text-muted)">kcal</span>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- AI Padėjėjas -->
-                <div style="margin-bottom: 20px;">
-                    <button class="btn-primary w-100"
-                        style="display: flex; align-items: center; justify-content: center; gap: 8px; background: linear-gradient(135deg, #a371f7, #6e40c9); border: none; font-size: 15px; padding: 12px 10px; border-radius: var(--radius-md);"
-                        onclick="app.openAiHubModal()">
-                        <span class="material-icons-round">auto_awesome</span>
-                        AI Padėjėjas
+                    <button class="icon-btn date-nav-btn" id="nextDateBtn" onclick="app.changeDate(1)" title="Kita diena" disabled>
+                        <span class="material-icons-round">chevron_right</span>
                     </button>
                 </div>
 
+                <!-- Calories Ring -->
+                <div class="progress-container">
+                    <div class="circular-progress">
+                        <div class="progress-value">
+                            <span id="caloriesRemaining">0</span>
+                            <small id="caloriesRemainingLabel">Liko kcal</small>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Clean Nutrition Stats Card (No Training) -->
+                <div class="glass-card summary-stats-card">
+                    <div class="summary-stat">
+                        <div class="summary-stat-label">Suvartota</div>
+                        <div class="summary-stat-value" style="color: var(--primary);"><span id="caloriesConsumed">0</span> <small>kcal</small></div>
+                    </div>
+                    <div class="summary-stat summary-stat-bordered">
+                        <div class="summary-stat-label">Dienos norma</div>
+                        <div class="summary-stat-value"><span id="summaryBaseGoal">0</span> <small>kcal</small></div>
+                    </div>
+                    <div class="summary-stat">
+                        <div class="summary-stat-label">Palaikymui</div>
+                        <div class="summary-stat-value" style="color: var(--text-muted);"><span id="summaryMaintenanceGoal">0</span> <small>kcal</small></div>
+                    </div>
+                </div>
+
+                <!-- Macros Grid -->
                 <div class="macros-container">
                     <div class="macro-card glass-card">
                         <div class="macro-header">Baltymų</div>
-                        <div class="macro-value"><span id="proteinEaten">0</span> / <span id="proteinGoal">0</span>g
-                        </div>
+                        <div class="macro-value"><span id="proteinEaten">0</span> / <span id="proteinGoal">0</span>g</div>
                         <div class="progress-bar">
                             <div class="progress-fill protein-fill" style="width: 0%"></div>
                         </div>
@@ -145,61 +136,87 @@
                     </div>
                 </div>
 
-                <div class="recent-meals glass-card mt-20">
-                    <div style="display: flex; justify-content: space-between; align-items: center; user-select: none;">
-                        <div style="display: flex; align-items: center; gap: 8px; cursor: pointer;" onclick="app.toggleTodayMealsAccordion()">
-                            <h3 style="margin: 0; display: flex; align-items: center; gap: 8px;">
-                                Šiandien suvalgyta
-                                <span id="todayMealsCountTag" style="font-size: 11px; background: rgba(255,255,255,0.1); color: var(--text-main); padding: 2px 8px; border-radius: 10px; font-weight: normal;">0</span>
-                            </h3>
-                            <span id="todayMealsAccordionIcon" class="material-icons-round" style="color: var(--text-muted); transition: transform 0.3s; transform: rotate(180deg); font-size: 20px;">expand_less</span>
-                        </div>
-                        <button class="icon-btn" onclick="app.openQuickAddModal()" style="color: var(--primary); background: rgba(255,255,255,0.06); border: 1px solid var(--glass-border); border-radius: 50%; width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; cursor: pointer; transition: all 0.2s;" title="Greitas pridėjimas">
-                            <span class="material-icons-round" style="font-size: 16px;">add</span>
+                <!-- Primary Action Buttons -->
+                <div class="summary-actions-row">
+                    <button class="btn btn-primary" style="flex: 1.2;" onclick="app.openQuickAddModal()">
+                        <span class="material-icons-round">add_circle</span> Pridėti maistą
+                    </button>
+                    <button class="btn btn-ai" style="flex: 1;" onclick="app.openAiHubModal()">
+                        <span class="material-icons-round">auto_awesome</span> AI Padėjėjas
+                    </button>
+                </div>
+
+                <!-- Grouped Day Meals -->
+                <div class="recent-meals glass-card mt-15">
+                    <div class="meals-section-header">
+                        <h3 style="margin: 0; display: flex; align-items: center; gap: 8px; font-size: 16px;">
+                            <span id="dayMealsHeading">Šiandien suvalgyta</span>
+                            <span id="todayMealsCountTag" class="count-badge">0</span>
+                        </h3>
+                        <button id="repeatYesterdayBtn" class="subtle-action-btn" onclick="app.repeatYesterdayMeals()" title="Kopijuoti ankstesnės dienos valgius">
+                            <span class="material-icons-round" style="font-size: 15px;">history</span> Kartoti vakar
                         </button>
                     </div>
-                    <div id="todayMealsAccordionContent" class="accordion-content collapsed" style="margin-top: 15px;">
-                        <ul id="todayMealsList" class="meal-list">
-                            <li class="empty-state">Dar nieko nesuvalgėte.</li>
-                        </ul>
+                    <div id="todayMealsContainer" class="meals-grouped-container">
+                        <!-- Meal slots rendered dynamically by JS -->
                     </div>
                 </div>
             </section>
 
             <!-- VIEW: KITCHEN (FOODS & RECIPES) -->
             <section id="view-kitchen" class="view-section hidden">
-                
+
                 <!-- Sub-tabs for Kitchen -->
                 <div class="kitchen-tabs-container">
-                    <button class="kitchen-tab active" onclick="app.setKitchenTab('foods')">Produktai</button>
-                    <button class="kitchen-tab" onclick="app.setKitchenTab('meals')">Receptai</button>
+                    <button class="kitchen-tab active" id="kitchen-tab-foods" onclick="app.setKitchenTab('foods')">
+                        Produktai <span id="foodsCountBadge" class="tab-count">0</span>
+                    </button>
+                    <button class="kitchen-tab" id="kitchen-tab-meals" onclick="app.setKitchenTab('meals')">
+                        Receptai <span id="mealsCountBadge" class="tab-count">0</span>
+                    </button>
                 </div>
 
                 <!-- Kitchen Tab Content: Foods -->
                 <div id="kitchen-foods-panel" class="kitchen-panel">
-                    <div class="row">
+                    <div class="row" style="gap: 8px;">
                         <div class="col">
-                            <button class="btn btn-primary w-100" onclick="app.openAddFoodModal()">
+                            <button class="btn btn-primary btn-compact w-100" onclick="app.openAddFoodModal()">
                                 <span class="material-icons-round">add</span> Kurti
                             </button>
                         </div>
                         <div class="col">
-                            <button class="btn btn-primary w-100" style="background:var(--primary)"
-                                onclick="app.startBarcodeScanner()">
+                            <button class="btn btn-primary btn-compact w-100" style="background: #388bfd;" onclick="app.startBarcodeScanner()">
                                 <span class="material-icons-round">qr_code_scanner</span> Skenuoti
                             </button>
                         </div>
                         <div class="col">
-                            <button class="btn btn-primary w-100" style="background:var(--success)"
-                                onclick="app.showModal('searchOnlineModal')">
+                            <button class="btn btn-primary btn-compact w-100" style="background: var(--success);" onclick="app.showModal('searchOnlineModal')">
                                 <span class="material-icons-round">travel_explore</span> Ieškoti
                             </button>
                         </div>
                     </div>
+
                     <div class="search-bar mt-10">
                         <span class="material-icons-round">search</span>
                         <input type="text" id="foodSearch" placeholder="Ieškoti savo produktuose...">
+                        <button type="button" id="clearFoodSearchBtn" class="icon-btn clear-search-btn hidden" onclick="app.clearSearch('foodSearch')">
+                            <span class="material-icons-round" style="font-size: 18px;">close</span>
+                        </button>
                     </div>
+
+                    <div class="kitchen-controls-bar mt-10">
+                        <div class="filter-chips" id="foodFilterChips">
+                            <button type="button" class="filter-chip active" data-filter="all" onclick="app.setFoodFilter('all')">Visi</button>
+                            <button type="button" class="filter-chip" data-filter="favorites" onclick="app.setFoodFilter('favorites')">★ Mėgstami</button>
+                            <button type="button" class="filter-chip" data-filter="frequent" onclick="app.setFoodFilter('frequent')">Dažniausi</button>
+                        </div>
+                        <select id="foodSort" class="sort-select" onchange="app.renderFoodsList(document.getElementById('foodSearch').value)">
+                            <option value="usage">Pagal dažnumą</option>
+                            <option value="alpha">A – Ž</option>
+                            <option value="recent">Naujausi</option>
+                        </select>
+                    </div>
+
                     <ul id="foodsList" class="item-list mt-10">
                         <!-- Produktai bus sugeneruoti per JS -->
                     </ul>
@@ -207,13 +224,31 @@
 
                 <!-- Kitchen Tab Content: Meals -->
                 <div id="kitchen-meals-panel" class="kitchen-panel hidden">
-                    <button class="btn btn-primary w-100" onclick="app.showModal('addMealModal')">
+                    <button class="btn btn-primary btn-compact w-100" onclick="app.openAddMealModal()">
                         <span class="material-icons-round">outdoor_grill</span> Kurti naują patiekalą
                     </button>
+
                     <div class="search-bar mt-10">
                         <span class="material-icons-round">search</span>
-                        <input type="text" id="mealSearch" placeholder="Ieškoti savo patiekaluose...">
+                        <input type="text" id="mealSearch" placeholder="Ieškoti savo receptuose...">
+                        <button type="button" id="clearMealSearchBtn" class="icon-btn clear-search-btn hidden" onclick="app.clearSearch('mealSearch')">
+                            <span class="material-icons-round" style="font-size: 18px;">close</span>
+                        </button>
                     </div>
+
+                    <div class="kitchen-controls-bar mt-10">
+                        <div class="filter-chips" id="mealFilterChips">
+                            <button type="button" class="filter-chip active" data-filter="all" onclick="app.setMealFilter('all')">Visi</button>
+                            <button type="button" class="filter-chip" data-filter="favorites" onclick="app.setMealFilter('favorites')">★ Mėgstami</button>
+                            <button type="button" class="filter-chip" data-filter="frequent" onclick="app.setMealFilter('frequent')">Dažniausi</button>
+                        </div>
+                        <select id="mealSort" class="sort-select" onchange="app.renderMealsList(document.getElementById('mealSearch').value)">
+                            <option value="usage">Pagal dažnumą</option>
+                            <option value="alpha">A – Ž</option>
+                            <option value="recent">Naujausi</option>
+                        </select>
+                    </div>
+
                     <ul id="mealsList" class="item-list mt-10">
                         <!-- Patiekalai bus sugeneruoti per JS -->
                     </ul>
@@ -222,15 +257,20 @@
 
             <!-- VIEW: HISTORY / PROGRESS -->
             <section id="view-history" class="view-section hidden">
-                
+
                 <!-- AI Coach Message -->
-                <div class="glass-card mb-15 coach-message-card" style="display: flex; gap: 15px; align-items: flex-start; padding: 15px; border-left: 4px solid var(--primary); margin-top: 10px;">
-                    <div class="coach-avatar" style="background: linear-gradient(135deg, var(--primary), #ff9966); width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
-                        <span class="material-icons-round" style="color: white; font-size: 24px;">psychology</span>
+                <div class="glass-card mb-15 coach-message-card" style="display: flex; gap: 12px; align-items: flex-start; padding: 14px; border-left: 4px solid var(--primary); margin-top: 6px;">
+                    <div class="coach-avatar" style="background: linear-gradient(135deg, var(--primary), #a371f7); width: 38px; height: 38px; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
+                        <span class="material-icons-round" style="color: white; font-size: 22px;">psychology</span>
                     </div>
                     <div class="coach-text" style="flex: 1;">
-                        <h4 style="margin: 0 0 5px 0; font-size: 14px; color: var(--text-main);">AI Treneris</h4>
-                        <div id="aiCoachMessage" style="font-size: 13px; color: var(--text-muted); line-height: 1.4;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+                            <h4 style="margin: 0; font-size: 14px; color: var(--text-main);">AI Mitybos Patarėjas</h4>
+                            <button class="icon-btn" style="padding: 2px;" onclick="app.refreshAiInsights()" title="Atnaujinti įžvalgas">
+                                <span class="material-icons-round" style="font-size: 16px;">refresh</span>
+                            </button>
+                        </div>
+                        <div id="aiCoachMessage" style="font-size: 13px; color: var(--text-muted); line-height: 1.45;">
                             Analizuojami jūsų duomenys...
                         </div>
                     </div>
@@ -238,33 +278,121 @@
 
                 <!-- History Tabs -->
                 <div class="kitchen-tabs-container mb-15">
-                    <button class="kitchen-tab active" id="tab-btn-weight" onclick="app.setHistoryTab('weight')">Svoris</button>
-                    <button class="kitchen-tab" id="tab-btn-macros" onclick="app.setHistoryTab('macros')">Mityba</button>
+                    <button class="kitchen-tab active" id="tab-btn-macros" onclick="app.setHistoryTab('macros')">Mityba</button>
+                    <button class="kitchen-tab" id="tab-btn-weight" onclick="app.setHistoryTab('weight')">Svoris</button>
                 </div>
 
                 <!-- Global Timeframe Selector -->
-                <div style="display: flex; justify-content: center; gap: 10px; margin-bottom: 20px;">
+                <div style="display: flex; justify-content: center; gap: 10px; margin-bottom: 16px;">
                     <button class="btn btn-sm timeframe-btn active" id="tf-7" onclick="app.setHistoryTimeframe(7)">7 d.</button>
                     <button class="btn btn-sm timeframe-btn" id="tf-14" onclick="app.setHistoryTimeframe(14)">14 d.</button>
                     <button class="btn btn-sm timeframe-btn" id="tf-30" onclick="app.setHistoryTimeframe(30)">30 d.</button>
                 </div>
 
+                <!-- Macros / Nutrition Tab Content -->
+                <div id="history-macros-panel">
+
+                    <!-- Calories Bar Chart -->
+                    <div class="glass-card mb-15" style="padding: 15px 10px;">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; padding: 0 5px;">
+                            <h3 style="font-size: 14px; color: var(--text-muted); margin: 0;">Kalorijos pagal dienas (<span class="history-period-text">7 d.</span>)</h3>
+                        </div>
+                        <div style="position: relative; height: 210px; width: 100%;">
+                            <canvas id="caloriesChart"></canvas>
+                        </div>
+                    </div>
+
+                    <!-- Calorie Balance -->
+                    <div class="glass-card mb-15" style="padding: 15px;">
+                        <h3 style="font-size: 14px; margin: 0 0 12px 0; color: var(--text-muted); font-weight: 500;">Kalorijų balansas (<span class="history-period-text">7 d.</span>)</h3>
+                        <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; background: rgba(255,255,255,0.02); border: 1px solid var(--glass-border); border-radius: var(--radius-sm); padding: 14px;">
+                            <strong id="weeklyBalance" style="font-size: 22px; font-weight: 700; margin-bottom: 6px; color: var(--success);">0</strong>
+                            <div id="fatProjectionArea" style="font-size: 13px;">
+                                <span id="fatProjectionText" style="color: var(--text-main); font-weight: 500;">Teorinis riebalų pokytis: 0.00 kg</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Averages (Clean, no training) -->
+                    <div class="glass-card mb-15 text-center" style="padding: 15px;">
+                        <h3 style="font-size: 13px; color: var(--text-muted); margin-bottom: 10px; font-weight: 500;">Vidurkis (<span class="history-period-text">7 d.</span>)</h3>
+                        <div class="row">
+                            <div class="col" style="border-right: 1px solid var(--glass-border);">
+                                <strong id="avg7dKcal" style="font-size: 20px; color: var(--primary);">0</strong>
+                                <div style="font-size: 12px; color: var(--text-muted);">Kcal / dieną</div>
+                            </div>
+                            <div class="col">
+                                <strong id="avg7dDiff" style="font-size: 20px; color: var(--success);">0</strong>
+                                <div style="font-size: 12px; color: var(--text-muted);">Nuo dienos normos</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Macro Averages (including Fiber!) -->
+                    <div class="glass-card mb-15" style="padding: 15px;">
+                        <h3 style="font-size: 14px; margin: 0 0 15px 0; color: var(--text-muted); font-weight: 500;">Makroelementų vidurkiai (<span class="history-period-text">7 d.</span>)</h3>
+
+                        <div class="macro-stat mb-10">
+                            <div style="display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 4px;">
+                                <span>Baltymai</span>
+                                <span><strong id="avgProtein">0</strong>g / <span id="targetProtein" style="color:var(--text-muted)">0</span>g</span>
+                            </div>
+                            <div class="progress-bar-bg">
+                                <div id="avgProteinBar" class="progress-fill protein-fill" style="width: 0%; transition: width 0.5s ease;"></div>
+                            </div>
+                        </div>
+
+                        <div class="macro-stat mb-10">
+                            <div style="display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 4px;">
+                                <span>Riebalai</span>
+                                <span><strong id="avgFat">0</strong>g / <span id="targetFat" style="color:var(--text-muted)">0</span>g</span>
+                            </div>
+                            <div class="progress-bar-bg">
+                                <div id="avgFatBar" class="progress-fill fat-fill" style="width: 0%; transition: width 0.5s ease;"></div>
+                            </div>
+                        </div>
+
+                        <div class="macro-stat mb-10">
+                            <div style="display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 4px;">
+                                <span>Angliavandeniai</span>
+                                <span><strong id="avgCarbs">0</strong>g / <span id="targetCarbs" style="color:var(--text-muted)">0</span>g</span>
+                            </div>
+                            <div class="progress-bar-bg">
+                                <div id="avgCarbsBar" class="progress-fill carbs-fill" style="width: 0%; transition: width 0.5s ease;"></div>
+                            </div>
+                        </div>
+
+                        <div class="macro-stat">
+                            <div style="display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 4px;">
+                                <span>Skaidulos</span>
+                                <span><strong id="avgFiber">0</strong>g / <span id="targetFiber" style="color:var(--text-muted)">0</span>g</span>
+                            </div>
+                            <div class="progress-bar-bg">
+                                <div id="avgFiberBar" class="progress-fill fiber-fill" style="width: 0%; transition: width 0.5s ease;"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <button class="btn btn-ai w-100" style="margin-top: 8px;" onclick="app.runDeepAnalysis()">
+                        <span class="material-icons-round">analytics</span> Gili Mitybos Analizė (AI)
+                    </button>
+                </div>
 
                 <!-- Weight Tab Content -->
-                <div id="history-weight-panel">
-                    
+                <div id="history-weight-panel" class="hidden">
+
                     <!-- Consistency / Adherence -->
                     <div class="glass-card mb-15 text-center" style="padding: 15px;">
                         <h3 style="font-size: 13px; color: var(--text-muted); margin-bottom: 10px; font-weight: 500;">Tikslumo rodiklis (<span class="history-period-text">7 d.</span>)</h3>
                         <div style="display: flex; align-items: center; justify-content: center; gap: 15px;">
                             <div class="consistency-ring" id="consistencyRing" style="position: relative; width: 60px; height: 60px; border-radius: 50%; background: conic-gradient(var(--success) 0%, rgba(255,255,255,0.1) 0%); display: flex; align-items: center; justify-content: center;">
-                                <div style="width: 50px; height: 50px; background: #1a1a1a; border-radius: 50%; display: flex; align-items: center; justify-content: center;">
-                                    <strong id="consistencyPercent" style="font-size: 16px; color: var(--success);">0%</strong>
+                                <div style="width: 50px; height: 50px; background: #161b22; border-radius: 50%; display: flex; align-items: center; justify-content: center;">
+                                    <strong id="consistencyPercent" style="font-size: 15px; color: var(--success);">0%</strong>
                                 </div>
                             </div>
                             <div style="text-align: left;">
-                                <div style="font-size: 14px; font-weight: 600;" id="consistencyDays">0 iš 7 dienų</div>
-                                <div style="font-size: 12px; color: var(--text-muted);">pasiektas tikslas</div>
+                                <div style="font-size: 14px; font-weight: 600;" id="consistencyDays">0 iš 0 dienų</div>
+                                <div style="font-size: 12px; color: var(--text-muted);">neviršyta dienos norma</div>
                             </div>
                         </div>
                     </div>
@@ -273,7 +401,9 @@
                     <div class="glass-card mb-15" style="padding: 15px;">
                         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
                             <h3 style="font-size: 14px; margin: 0; color: var(--text-muted); font-weight: 500;">Svorio pokytis</h3>
-                            <button class="icon-btn" onclick="app.openWeightModal()" style="color: var(--primary); background: rgba(255,255,255,0.05); padding: 4px; border-radius: 50%;"><span class="material-icons-round" style="font-size: 18px;">add</span></button>
+                            <button class="subtle-action-btn" onclick="app.openWeightModal()">
+                                <span class="material-icons-round" style="font-size: 16px;">add</span> Fiksuoti svorį
+                            </button>
                         </div>
                         <div class="row text-center" style="gap: 10px; display: flex;">
                             <div class="col" style="background: rgba(255,255,255,0.02); padding: 10px 8px; border-radius: var(--radius-sm); border: 1px solid var(--glass-border); flex: 1;">
@@ -291,79 +421,15 @@
                         </div>
                     </div>
 
-                    <!-- Chart -->
+                    <!-- Weight Chart -->
                     <div class="glass-card mb-15" style="padding: 15px 10px;">
-                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; padding: 0 5px;">
-                            <h3 style="font-size: 14px; color: var(--text-muted); margin: 0;">Svorio tendencija (Trend)</h3>
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; padding: 0 5px;">
+                            <h3 style="font-size: 14px; color: var(--text-muted); margin: 0;">Svorio tendencija (<span class="history-period-text">7 d.</span>)</h3>
                         </div>
-                        <div style="position: relative; height: 250px; width: 100%;">
+                        <div style="position: relative; height: 240px; width: 100%;">
                             <canvas id="historyChart"></canvas>
                         </div>
                     </div>
-                </div>
-
-                <!-- Macros Tab Content -->
-                <div id="history-macros-panel" class="hidden">
-                    
-                    <div class="glass-card mb-15" style="padding: 15px;">
-                        <h3 style="font-size: 14px; margin: 0 0 15px 0; color: var(--text-muted); font-weight: 500;">Kalorijų balansas (<span class="history-period-text">7 d.</span>)</h3>
-                        <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; background: rgba(255,255,255,0.02); border: 1px solid var(--glass-border); border-radius: var(--radius-sm); padding: 15px;">
-                            <strong id="weeklyBalance" style="font-size: 24px; font-weight: 700; margin-bottom: 6px; color: var(--success);">0</strong>
-                            <div id="fatProjectionArea" style="font-size: 13px;">
-                                <span id="fatProjectionText" style="color: var(--text-main); font-weight: 500;">Teorinis riebalų pokytis: 0.00 kg</span>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="glass-card mb-15 text-center" style="padding: 15px;">
-                        <h3 style="font-size: 13px; color: var(--text-muted); margin-bottom: 10px; font-weight: 500;">Vidurkis (<span class="history-period-text">7 d.</span>)</h3>
-                        <div class="row">
-                            <div class="col">
-                                <strong id="avg7dKcal" style="font-size: 20px; color: var(--primary);">0</strong>
-                                <div style="font-size: 12px; color: var(--text-muted);">Kcal / dieną</div>
-                            </div>
-                            <div class="col">
-                                <strong id="avg7dTraining" style="font-size: 20px; color: var(--success);">0</strong>
-                                <div style="font-size: 12px; color: var(--text-muted);">Treniruočių Kcal</div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="glass-card mb-15" style="padding: 15px;">
-                        <h3 style="font-size: 14px; margin: 0 0 15px 0; color: var(--text-muted); font-weight: 500;">Makroelementų vidurkiai (<span class="history-period-text">7 d.</span>)</h3>
-                        
-                        <div class="macro-stat mb-10">
-                            <div style="display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 4px;">
-                                <span>Baltymai</span>
-                                <span><strong id="avgProtein">0</strong>g / <span id="targetProtein" style="color:var(--text-muted)">0</span>g</span>
-                            </div>
-                            <div class="progress-bar-bg" style="height: 6px; background: rgba(255,255,255,0.1); border-radius: 3px;">
-                                <div id="avgProteinBar" style="height: 100%; background: #4a90e2; border-radius: 3px; width: 0%; transition: width 0.5s ease;"></div>
-                            </div>
-                        </div>
-
-                        <div class="macro-stat mb-10">
-                            <div style="display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 4px;">
-                                <span>Riebalai</span>
-                                <span><strong id="avgFat">0</strong>g / <span id="targetFat" style="color:var(--text-muted)">0</span>g</span>
-                            </div>
-                            <div class="progress-bar-bg" style="height: 6px; background: rgba(255,255,255,0.1); border-radius: 3px;">
-                                <div id="avgFatBar" style="height: 100%; background: #f5a623; border-radius: 3px; width: 0%; transition: width 0.5s ease;"></div>
-                            </div>
-                        </div>
-
-                        <div class="macro-stat">
-                            <div style="display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 4px;">
-                                <span>Angliavandeniai</span>
-                                <span><strong id="avgCarbs">0</strong>g / <span id="targetCarbs" style="color:var(--text-muted)">0</span>g</span>
-                            </div>
-                            <div class="progress-bar-bg" style="height: 6px; background: rgba(255,255,255,0.1); border-radius: 3px;">
-                                <div id="avgCarbsBar" style="height: 100%; background: #d0021b; border-radius: 3px; width: 0%; transition: width 0.5s ease;"></div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <button class="btn btn-primary" style="width: 100%; margin-top: 15px;" onclick="app.runDeepAnalysis()">Gili Mitybos Analizė (AI)</button>
                 </div>
             </section>
 
@@ -393,42 +459,33 @@
                             <input type="text" inputmode="decimal" id="weight" required step="0.1" min="30" max="300">
                         </div>
                         <div class="form-group">
-                            <label>Dienos judėjimas (be sporto)</label>
+                            <label>Kasdienis judėjimas</label>
                             <select id="activity" required>
                                 <option value="1.2">Iki 5 000 žingsnių (visiškai sėdimas)</option>
-                                <option value="1.375">5 000 - 8 000 žingsnių (lengvai judantis)</option>
-                                <option value="1.55">8 000 - 12 000 žingsnių (vidutiniškai judantis)</option>
-                                <option value="1.725">12 000 - 15 000 žingsnių (labai judantis / stovimas darbas)
-                                </option>
+                                <option value="1.375">5 000 – 8 000 žingsnių (lengvai judantis)</option>
+                                <option value="1.55">8 000 – 12 000 žingsnių (vidutiniškai judantis)</option>
+                                <option value="1.725">12 000 – 15 000 žingsnių (labai judantis / stovimas darbas)</option>
                                 <option value="1.9">Virš 15 000 žingsnių (sunkus fizinis darbas)</option>
                             </select>
                         </div>
-                        <div class="form-group row">
-                            <div class="col" style="flex: 1;">
-                                <label>Tikslas</label>
-                                <select id="goal" required>
-                                    <option value="-500">Mesti svorį (-500 kcal)</option>
-                                    <option value="0">Palaikyti svorį</option>
-                                    <option value="300">Priaugti raumenų (+300 kcal)</option>
-                                </select>
-                            </div>
-                        </div>
                         <div class="form-group">
-                            <label>Ką daryti su papildomai sudegintomis kalorijomis iš žingsnių?</label>
-                            <select id="eatBackCalories" required>
-                                <option value="false">Nieko (laikyti didesnį deficitą)</option>
-                                <option value="true">Pridėti prie dienos normos (galėsiu daugiau suvalgyti)</option>
+                            <label>Tikslas</label>
+                            <select id="goal" required>
+                                <option value="-500">Mesti svorį greičiau (-500 kcal)</option>
+                                <option value="-300">Mesti svorį lėčiau (-300 kcal)</option>
+                                <option value="0">Palaikyti svorį</option>
+                                <option value="300">Priaugti svorio (+300 kcal)</option>
                             </select>
                         </div>
                         <div class="form-group">
-                            <label>Pieno produktai vakare</label>
+                            <label>Pieno produktai vakare (AI receptams)</label>
                             <select id="avoidDairyInEvening" required>
                                 <option value="false">Leisti (varškė, Skyr, jogurtas vakare tinka)</option>
                                 <option value="true">Vengti (riboti pieno produktus vakarienei)</option>
                             </select>
                         </div>
                         <div class="form-group">
-                            <label>Google Gemini API Raktas (nemokamam AI mitybos asistentui)</label>
+                            <label>Google Gemini API Raktas (nemokamam AI asistentui)</label>
                             <input type="password" id="geminiApiKey" placeholder="Įveskite API raktą (pvz. AIzaSy...)">
                             <div class="form-hint" style="margin-top: 4px;">
                                 API raktą galite nemokamai gauti <a href="https://aistudio.google.com/" target="_blank" style="color: var(--primary); text-decoration: underline;">Google AI Studio</a>.
@@ -441,46 +498,43 @@
                 <div class="glass-card mt-20 text-center">
                     <h3>Jūsų Dienos Norma</h3>
                     <div class="big-calorie-goal"><span id="profileTDEE">0</span> kcal</div>
+                    <div id="profileMacrosSummary" style="font-size: 12px; color: var(--text-muted); margin-top: 8px;"></div>
                 </div>
 
                 <div class="glass-card mt-20 text-center">
                     <h3>Duomenų Kopija</h3>
-                    <p style="font-size: 12px; color: var(--text-muted); margin-bottom: 15px;">Atsisiųskite savo
-                        duomenis į telefoną atsarginei kopijai arba atkurkite prarastus duomenis iš anksčiau išsaugoto
-                        failo.</p>
+                    <p style="font-size: 12px; color: var(--text-muted); margin-bottom: 15px;">Atsisiųskite savo duomenis į įrenginį atsarginei kopijai arba atkurkite iš anksčiau išsaugoto failo.</p>
                     <div class="row" style="gap: 10px;">
                         <div class="col">
-                            <button class="btn btn-primary w-100" style="font-size: 13px; padding: 10px;"
-                                onclick="app.exportData()">
+                            <button class="btn btn-primary w-100" style="font-size: 13px; padding: 10px;" onclick="app.exportData()">
                                 <span class="material-icons-round" style="font-size: 16px;">download</span> Atsisiųsti
                             </button>
                         </div>
                         <div class="col">
-                            <button class="btn btn-primary w-100"
-                                style="font-size: 13px; padding: 10px; background: rgba(255, 255, 255, 0.1); color: var(--text-main)"
-                                onclick="document.getElementById('importFile').click()">
+                            <button class="btn btn-primary w-100" style="font-size: 13px; padding: 10px; background: rgba(255, 255, 255, 0.1); color: var(--text-main)" onclick="document.getElementById('importFile').click()">
                                 <span class="material-icons-round" style="font-size: 16px;">upload</span> Įkelti
                             </button>
-                            <input type="file" id="importFile" style="display: none;" accept=".json"
-                                onchange="app.importData(event)">
+                            <input type="file" id="importFile" style="display: none;" accept=".json" onchange="app.importData(event)">
                         </div>
                     </div>
                 </div>
 
                 <div class="glass-card mt-20 text-center" style="border: 1px solid rgba(248, 81, 73, 0.3);">
                     <h3 style="color: var(--danger); font-size: 14px; margin-bottom: 10px;">Pavojaus Zona</h3>
-                    <p style="font-size: 12px; color: var(--text-muted); margin-bottom: 15px;">Šis veiksmas ištrins visą
-                        jūsų istoriją, pridėtus produktus ir patiekalus iš jūsų įrenginio. Atstatyti nebus galima.</p>
-                    <button class="btn btn-primary w-100" style="background: var(--danger);"
-                        onclick="app.resetApp()">Ištrinti ir atstatyti programėlę</button>
+                    <p style="font-size: 12px; color: var(--text-muted); margin-bottom: 15px;">Šis veiksmas ištrins visą jūsų istoriją, pridėtus produktus ir patiekalus iš šio įrenginio. Atstatyti nebus galima.</p>
+                    <button class="btn btn-primary w-100" style="background: var(--danger);" onclick="app.resetApp()">Ištrinti ir atstatyti programėlę</button>
                 </div>
                 <div style="text-align: center; font-size: 11px; color: var(--text-muted); margin-top: 20px; opacity: 0.5;">
-                    Programėlės versija: 2.1
+                    Programėlės versija: 3.0
                 </div>
             </section>
 
         </main>
 
+        <!-- Floating Quick Add Button -->
+        <button id="fabQuickAdd" class="fab-btn" onclick="app.openQuickAddModal()" title="Greitai pridėti maistą">
+            <span class="material-icons-round">add</span>
+        </button>
 
         <!-- Bottom Navigation -->
         <nav class="bottom-nav">
@@ -504,29 +558,29 @@
 
     </div>
 
-    <!-- Modals (Hidden by default) -->
-    
+    <!-- MODALS -->
+
     <!-- Log Weight Modal -->
     <div id="weightLogModal" class="modal">
         <div class="modal-content glass" style="max-height: 90vh;">
             <div class="modal-header">
-                <h2>Fiksuoti šiandienos svorį</h2>
+                <h2>Fiksuoti svorį</h2>
                 <button class="icon-btn" onclick="app.closeModal('weightLogModal')"><span class="material-icons-round">close</span></button>
             </div>
-            
-            <div class="text-center mt-20 mb-20">
-                <span class="material-icons-round" style="color:var(--primary); font-size: 48px; opacity: 0.8;">scale</span>
+
+            <div class="text-center mt-10 mb-15">
+                <span class="material-icons-round" style="color:var(--primary); font-size: 44px; opacity: 0.85;">scale</span>
             </div>
-            
+
             <div style="display: flex; flex-direction: column; gap: 15px; align-items: center;">
                 <div style="display: flex; align-items: baseline; gap: 5px;">
-                    <input type="text" inputmode="decimal" id="historyWeightInput" placeholder="pvz. 75.5" min="30" step="0.1" style="font-size: 32px; font-weight: bold; width: 120px; text-align: center; border: none; border-bottom: 2px solid var(--primary); background: transparent; color: var(--text-main); outline: none; padding: 5px;">
+                    <input type="text" inputmode="decimal" id="historyWeightInput" placeholder="pvz. 75.5" min="30" step="0.1" style="font-size: 32px; font-weight: bold; width: 130px; text-align: center; border: none; border-bottom: 2px solid var(--primary); background: transparent; color: var(--text-main); outline: none; padding: 5px;">
                     <span style="color: var(--text-muted); font-size: 18px; font-weight: 500;">kg</span>
                 </div>
-                
+
                 <div id="weightDiffMessage" style="font-size: 14px; text-align: center; display: none; padding: 10px; border-radius: var(--radius-sm); background: rgba(0,0,0,0.2); width: 100%;">
                 </div>
-                
+
                 <button class="btn btn-primary w-100 mt-10" onclick="app.saveWeightHistory()" style="padding: 14px; font-size: 16px;">
                     <span class="material-icons-round">check_circle</span> Išsaugoti
                 </button>
@@ -534,12 +588,12 @@
         </div>
     </div>
 
+    <!-- Add / Edit Product Modal -->
     <div id="addProductModal" class="modal">
-        <div class="modal-content glass">
+        <div class="modal-content glass" style="max-height: 90vh; overflow-y: auto;">
             <div class="modal-header">
                 <h2>Naujas Produktas</h2>
-                <button class="icon-btn" onclick="app.closeModal('addProductModal')"><span
-                        class="material-icons-round">close</span></button>
+                <button class="icon-btn" onclick="app.closeModal('addProductModal')"><span class="material-icons-round">close</span></button>
             </div>
             <form id="addProductForm">
                 <div class="form-group">
@@ -547,7 +601,7 @@
                     <input type="text" id="newFoodName" required>
                 </div>
                 <div class="form-group">
-                    <label>Maistinė vertė:</label>
+                    <label>Maistinė vertė nurodyta už:</label>
                     <select id="newFoodUnit" style="margin-bottom: 8px;" onchange="app.onFoodUnitChange()">
                         <option value="g">100 g</option>
                         <option value="ml">100 ml</option>
@@ -587,37 +641,43 @@
         </div>
     </div>
 
-    <!-- Add Meal Modal -->
+    <!-- Add / Edit Meal Modal -->
     <div id="addMealModal" class="modal">
-        <div class="modal-content glass" style="max-height: 90vh; overflow-y: auto;">
+        <div class="modal-content glass" style="max-height: 92vh; overflow-y: auto;">
             <div class="modal-header">
                 <h2>Kurti Patiekalą</h2>
-                <button class="icon-btn" onclick="app.closeMealModal()"><span
-                        class="material-icons-round">close</span></button>
+                <button class="icon-btn" onclick="app.closeMealModal()"><span class="material-icons-round">close</span></button>
             </div>
             <form id="addMealForm">
-                <div class="form-group">
-                    <label>Patiekalo Pavadinimas (pvz. Vištienos troškinys)</label>
-                    <input type="text" id="mealName" required>
+                <div class="form-group row">
+                    <div class="col" style="flex: 2.2;">
+                        <label>Patiekalo pavadinimas</label>
+                        <input type="text" id="mealName" placeholder="pvz. Vištienos troškinys" required>
+                    </div>
+                    <div class="col" style="flex: 1;">
+                        <label>Porcijų sk.</label>
+                        <input type="text" inputmode="decimal" id="mealServings" value="1" min="0.5" step="0.5" oninput="app.calculateTempMeal()">
+                    </div>
                 </div>
 
-                <div class="glass-card mt-10" style="padding: 10px;">
-                    <h3 style="font-size: 16px; margin-bottom: 10px;">Ingredientai</h3>
+                <div class="glass-card mt-10" style="padding: 12px;">
+                    <h3 style="font-size: 15px; margin-bottom: 10px;">Ingredientai</h3>
                     <ul id="mealIngredientsList" class="item-list" style="margin-bottom: 10px;">
                         <li class="empty-state" style="padding: 5px; font-size: 12px;">Kol kas ingredientų nėra.</li>
                     </ul>
 
-                    <div class="form-group row" style="margin-bottom: 0;">
-                        <div class="col" style="flex: 2;">
-                            <input list="ingredientOptions" id="ingredientInput" placeholder="Ieškoti produkto...">
-                            <datalist id="ingredientOptions">
-                                <!-- options bus sugeneruoti per JS -->
-                            </datalist>
+                    <!-- Custom Live Autocomplete Ingredient Picker -->
+                    <div class="ingredient-picker-wrapper">
+                        <input type="text" id="ingredientInput" placeholder="Pradėkite rašyti produkto pavadinimą..." autocomplete="off">
+                        <div id="ingredientDropdown" class="autocomplete-dropdown hidden"></div>
+                    </div>
+
+                    <div class="form-group row mt-10" style="margin-bottom: 0; align-items: center;">
+                        <div class="col" style="flex: 1.2;">
+                            <input type="text" inputmode="decimal" id="ingredientWeight" placeholder="Kiekis" min="0.1" step="0.1">
                         </div>
-                        <div class="col" style="display: flex; gap: 5px;">
-                            <input type="text" inputmode="decimal" id="ingredientWeight" placeholder="g" min="0.1"
-                                step="0.1" style="width: 70px;">
-                            <select id="ingredientUnit" style="width: 70px; padding: 0 5px; font-size: 14px;">
+                        <div class="col" style="flex: 1;">
+                            <select id="ingredientUnit" style="padding: 12px 6px; font-size: 14px;">
                                 <option value="1">g</option>
                                 <option value="1">ml</option>
                                 <option value="5">a.š.</option>
@@ -626,55 +686,67 @@
                                 <option value="vnt">vnt</option>
                             </select>
                         </div>
-                        <button type="button" class="btn btn-primary" style="padding: 0 12px;"
-                            onclick="app.addIngredientToMeal()">
+                        <button type="button" class="btn btn-primary" style="padding: 12px 14px;" onclick="app.addIngredientToMeal()">
                             <span class="material-icons-round">add</span>
                         </button>
                     </div>
                 </div>
 
-                <div class="glass-card mt-20">
+                <div class="glass-card mt-15" style="padding: 12px;">
                     <div class="row text-center">
                         <div class="col">
-                            <div style="font-size:12px; color:var(--text-muted)">Puodo svoris</div>
+                            <div style="font-size:11px; color:var(--text-muted)">Puodo svoris</div>
                             <strong id="mealTotalWeight">0</strong>g
                         </div>
                         <div class="col">
-                            <div style="font-size:12px; color:var(--text-muted)">Iš viso Kcal</div>
+                            <div style="font-size:11px; color:var(--text-muted)">Viso Kcal</div>
                             <strong id="mealTotalKcal">0</strong>
+                        </div>
+                        <div class="col">
+                            <div style="font-size:11px; color:var(--text-muted)">1 porcija</div>
+                            <strong id="mealPerServingKcal" style="color: var(--primary);">0</strong> kcal
                         </div>
                     </div>
                 </div>
 
-                <button type="submit" class="btn btn-primary w-100 mt-20" id="saveMealBtn" disabled>Išsaugoti
-                    patiekalą</button>
+                <button type="submit" class="btn btn-primary w-100 mt-15" id="saveMealBtn" disabled>Išsaugoti patiekalą</button>
             </form>
         </div>
     </div>
 
     <!-- Consume Modal -->
     <div id="consumeModal" class="modal">
-        <div class="modal-content glass">
+        <div class="modal-content glass" style="max-height: 90vh; overflow-y: auto;">
             <div class="modal-header">
-                <h2>Suvalgysiu: <span id="consumeModalTitle" style="color: var(--primary)"></span></h2>
-                <button class="icon-btn" onclick="app.closeModal('consumeModal')"><span
-                        class="material-icons-round">close</span></button>
+                <h2>Pridėti: <span id="consumeModalTitle" style="color: var(--primary)"></span></h2>
+                <button class="icon-btn" onclick="app.closeModal('consumeModal')"><span class="material-icons-round">close</span></button>
             </div>
             <form id="consumeForm">
                 <input type="hidden" id="consumeItemId">
                 <input type="hidden" id="consumeItemType"> <!-- 'food' or 'meal' -->
 
+                <!-- Meal Slot Selector -->
+                <div class="form-group">
+                    <label>Valgis</label>
+                    <div class="meal-slot-pills" id="consumeMealSlotPills">
+                        <button type="button" class="meal-slot-pill" data-slot="breakfast" onclick="app.selectMealSlot('consumeMealSlotPills', 'breakfast')">Pusryčiai</button>
+                        <button type="button" class="meal-slot-pill" data-slot="lunch" onclick="app.selectMealSlot('consumeMealSlotPills', 'lunch')">Pietūs</button>
+                        <button type="button" class="meal-slot-pill" data-slot="dinner" onclick="app.selectMealSlot('consumeMealSlotPills', 'dinner')">Vakarienė</button>
+                        <button type="button" class="meal-slot-pill" data-slot="snack" onclick="app.selectMealSlot('consumeMealSlotPills', 'snack')">Užkandis</button>
+                    </div>
+                </div>
+
                 <div class="form-group">
                     <label>Kiek suvalgėte?</label>
                     <div class="row">
-                        <div class="col" style="flex: 2;">
-                            <input type="text" inputmode="decimal" id="consumeWeight" required min="0.1" step="0.1"
-                                placeholder="Pvz. 0,5 arba 200">
+                        <div class="col" style="flex: 1.5;">
+                            <input type="text" inputmode="decimal" id="consumeWeight" required min="0.1" step="0.1" placeholder="Pvz. 150 arba 1">
                         </div>
-                        <div class="col">
+                        <div class="col" style="flex: 1.3;">
                             <select id="consumeUnit">
+                                <option value="portion">Porcijos</option>
                                 <option value="1">Gramai (g)</option>
-                                <option value="1">Mililitrai (ml)</option>
+                                <option value="1_ml">Mililitrai (ml)</option>
                                 <option value="5">Arb. šaukšteliai (a.š.)</option>
                                 <option value="15">Valg. šaukštai (v.š.)</option>
                                 <option value="250">Stiklinės</option>
@@ -682,15 +754,82 @@
                             </select>
                         </div>
                     </div>
+                    <!-- Quick Amount Chips -->
+                    <div id="consumeQuickChips" class="quick-amount-chips mt-10"></div>
                 </div>
 
-                <div class="glass-card mt-10 text-center">
-                    <div style="font-size:12px; color:var(--text-muted)">Gausite kalorijų</div>
-                    <strong id="consumeCalcKcal" style="font-size: 28px; color: var(--primary);">0</strong>
+                <div class="glass-card mt-10 text-center" style="padding: 14px;">
+                    <div style="font-size:12px; color:var(--text-muted)">Maistinė vertė</div>
+                    <strong id="consumeCalcKcal" style="font-size: 28px; color: var(--primary);">0</strong> <span style="color:var(--text-muted); font-size: 13px;">kcal</span>
+                    <div id="consumeCalcMacros" style="font-size: 12px; color: var(--text-muted); margin-top: 6px;">
+                        B: 0g · R: 0g · A: 0g · S: 0g
+                    </div>
                 </div>
 
-                <button type="submit" class="btn btn-primary w-100 mt-20">
+                <button type="submit" class="btn btn-primary w-100 mt-15">
                     <span class="material-icons-round">check_circle</span> Pridėti į suvestinę
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <!-- Edit Consumed Item Modal -->
+    <div id="editConsumedModal" class="modal">
+        <div class="modal-content glass" style="max-height: 90vh; overflow-y: auto;">
+            <div class="modal-header">
+                <h2>Redaguoti įrašą</h2>
+                <button class="icon-btn" onclick="app.closeModal('editConsumedModal')"><span class="material-icons-round">close</span></button>
+            </div>
+            <form id="editConsumedForm">
+                <input type="hidden" id="editConsumedId">
+
+                <div class="form-group">
+                    <label>Pavadinimas</label>
+                    <input type="text" id="editConsumedName" required>
+                </div>
+
+                <div class="form-group">
+                    <label>Valgis</label>
+                    <div class="meal-slot-pills" id="editMealSlotPills">
+                        <button type="button" class="meal-slot-pill" data-slot="breakfast" onclick="app.selectMealSlot('editMealSlotPills', 'breakfast')">Pusryčiai</button>
+                        <button type="button" class="meal-slot-pill" data-slot="lunch" onclick="app.selectMealSlot('editMealSlotPills', 'lunch')">Pietūs</button>
+                        <button type="button" class="meal-slot-pill" data-slot="dinner" onclick="app.selectMealSlot('editMealSlotPills', 'dinner')">Vakarienė</button>
+                        <button type="button" class="meal-slot-pill" data-slot="snack" onclick="app.selectMealSlot('editMealSlotPills', 'snack')">Užkandis</button>
+                    </div>
+                </div>
+
+                <div class="form-group" id="editScaleGroup">
+                    <label>Kiekis (<span id="editScaleUnitLabel">g</span>) – pakeitus automatiškai perskaičiuos kalorijas</label>
+                    <input type="text" inputmode="decimal" id="editConsumedAmount" oninput="app.onEditConsumedAmountInput()">
+                </div>
+
+                <div class="form-group row">
+                    <div class="col">
+                        <label>Kcal</label>
+                        <input type="number" id="editConsumedKcal" required min="0" step="1">
+                    </div>
+                    <div class="col">
+                        <label>Baltymai (g)</label>
+                        <input type="text" inputmode="decimal" id="editConsumedProtein" required min="0" step="0.1">
+                    </div>
+                </div>
+                <div class="form-group row">
+                    <div class="col">
+                        <label>Riebalai (g)</label>
+                        <input type="text" inputmode="decimal" id="editConsumedFat" required min="0" step="0.1">
+                    </div>
+                    <div class="col">
+                        <label>Angliavandeniai (g)</label>
+                        <input type="text" inputmode="decimal" id="editConsumedCarbs" required min="0" step="0.1">
+                    </div>
+                    <div class="col">
+                        <label>Skaidulos (g)</label>
+                        <input type="text" inputmode="decimal" id="editConsumedFiber" required min="0" step="0.1">
+                    </div>
+                </div>
+
+                <button type="submit" class="btn btn-primary w-100 mt-10">
+                    <span class="material-icons-round">check_circle</span> Išsaugoti pakeitimus
                 </button>
             </form>
         </div>
@@ -700,25 +839,22 @@
     <div id="searchOnlineModal" class="modal">
         <div class="modal-content glass" style="max-height: 90vh; display: flex; flex-direction: column;">
             <div class="modal-header">
-                <h2>Ieškoti internetinėje bazėje</h2>
-                <button class="icon-btn" onclick="app.closeModal('searchOnlineModal')"><span
-                        class="material-icons-round">close</span></button>
+                <h2>Ieškoti produktų bazėje</h2>
+                <button class="icon-btn" onclick="app.closeModal('searchOnlineModal')"><span class="material-icons-round">close</span></button>
             </div>
-            <div class="search-bar" style="margin-bottom: 20px;">
+            <div class="search-bar" style="margin-bottom: 12px;">
                 <span class="material-icons-round">travel_explore</span>
-                <input type="text" id="onlineSearchInput" placeholder="Pvz., Pienas, Vištiena..."
-                    style="border:none; padding-left:10px;">
+                <input type="text" id="onlineSearchInput" placeholder="Pvz., Obuolys, Vištiena, Avocado..." style="border:none; padding-left:10px;">
             </div>
-            <button class="btn btn-primary w-100" id="onlineSearchBtn">Ieškoti (OpenFoodFacts API)</button>
+            <button class="btn btn-primary w-100" id="onlineSearchBtn">Ieškoti (Lietuviška bazė + OpenFoodFacts)</button>
 
             <div id="onlineLoader" class="text-center mt-20 hidden" style="color:var(--primary); font-size: 14px;">
                 <span class="material-icons-round" style="animation: spin 2s linear infinite;">sync</span><br>
-                Jungiamasi prie pasaulinės duomenų bazės...
+                Ieškoma duomenų bazėje...
             </div>
 
-            <ul id="onlineSearchResults" class="item-list mt-20" style="overflow-y: auto; flex:1">
-                <li class="empty-state">Įveskite produkto pavadinimą (lietuvški barkodai dažnai pildomi, bet geriau
-                    randa angliškus žodžius, pvz. "Avocado") ir spauskite mygtuką.</li>
+            <ul id="onlineSearchResults" class="item-list mt-15" style="overflow-y: auto; flex:1">
+                <li class="empty-state">Įveskite produkto pavadinimą ir spauskite „Ieškoti“.</li>
             </ul>
         </div>
     </div>
@@ -730,8 +866,7 @@
                 <h2 style="display: flex; align-items: center; gap: 8px; color: #a371f7; font-size: 20px;">
                     <span class="material-icons-round">auto_awesome</span> AI Mitybos Padėjėjas
                 </h2>
-                <button class="icon-btn" onclick="app.closeModal('aiSuggestModal')"><span
-                        class="material-icons-round">close</span></button>
+                <button class="icon-btn" onclick="app.closeModal('aiSuggestModal')"><span class="material-icons-round">close</span></button>
             </div>
 
             <!-- Kai nėra API rakto -->
@@ -743,9 +878,9 @@
                 <a href="https://aistudio.google.com/" target="_blank" class="btn btn-primary mt-20" style="background: rgba(255,255,255,0.1); color: var(--text-main); font-size: 14px; padding: 10px 15px; border-radius: 8px;">
                     Gauti nemokamą raktą ↗
                 </a>
-                
+
                 <hr style="border:none; border-top: 1px solid var(--glass-border); margin: 20px 0;">
-                
+
                 <p style="font-size: 13px; font-weight: 500; text-align: left; margin-bottom: 8px;">Atsarginis patarimas šiandienai:</p>
                 <div id="aiFallbackSuggestionText" style="padding: 12px; background: rgba(0,0,0,0.2); border-radius: 8px; font-size: 13px; text-align: left; line-height: 1.4; color: var(--text-main);">
                     Kraunama...
@@ -756,7 +891,7 @@
             <div id="aiActiveWrapper" class="hidden">
                 <div class="form-group">
                     <label>Pasirinkite valgį:</label>
-                    <select id="aiMealType" style="background: rgba(0,0,0,0.2); border-color: var(--glass-border); color: var(--text-main); padding: 8px;">
+                    <select id="aiMealType" style="background: rgba(0,0,0,0.2); border-color: var(--glass-border); color: var(--text-main); padding: 10px;">
                         <option value="breakfast">Pusryčiai</option>
                         <option value="lunch">Pietūs</option>
                         <option value="dinner">Vakarienė</option>
@@ -767,18 +902,19 @@
                     <label>Stilius / Filtrai (pasirinktinai):</label>
                     <div class="ai-filter-tags">
                         <span class="ai-tag" data-value="high-protein" onclick="app.toggleAiTag(this)">Daug baltymų</span>
-                        <span class="ai-tag" data-value="fast" onclick="app.toggleAiTag(this)">Greita (<15 min)</span>
+                        <span class="ai-tag" data-value="high-fiber" onclick="app.toggleAiTag(this)">Daug skaidulų</span>
+                        <span class="ai-tag" data-value="fast" onclick="app.toggleAiTag(this)">Greita (&lt;15 min)</span>
                         <span class="ai-tag" data-value="sweet" onclick="app.toggleAiTag(this)">Saldu</span>
                         <span class="ai-tag" data-value="savory" onclick="app.toggleAiTag(this)">Sūru</span>
                     </div>
                 </div>
                 <div class="form-group">
                     <label>Pageidavimai / ingredientai (neprivaloma):</label>
-                    <textarea id="aiUserPrompt" placeholder="Pvz. Turiu kiaušinių, avokadą. Nenaudok pomidorų..." rows="3" 
+                    <textarea id="aiUserPrompt" placeholder="Pvz. Turiu kiaušinių, avokadą. Nenaudok pomidorų..." rows="3"
                         style="width:100%; padding: 10px; border-radius: var(--radius-sm); border: 1px solid var(--glass-border); background: rgba(0,0,0,0.2); color: var(--text-main); font-size: 14px; font-family: inherit; resize: vertical; outline: none;"></textarea>
                 </div>
-                
-                <button type="button" id="aiGenerateBtn" class="btn btn-primary w-100" style="background: linear-gradient(135deg, #a371f7, #6e40c9); border:none;" onclick="app.generateMealSuggestionWithAI()">
+
+                <button type="button" id="aiGenerateBtn" class="btn btn-ai w-100" onclick="app.generateMealSuggestionWithAI()">
                     <span class="material-icons-round">auto_awesome</span> Generuoti receptą su AI
                 </button>
 
@@ -791,7 +927,7 @@
                 <!-- Rezultato kortelė -->
                 <div id="aiResultCard" class="glass-card mt-20 hidden" style="border-left: 4px solid #a371f7; padding: 15px;">
                     <h3 id="aiGeneratedName" style="color: var(--text-main); font-size: 16px; margin-bottom: 8px;">Patiekalo pavadinimas</h3>
-                    
+
                     <div style="display: flex; gap: 8px; margin-bottom: 12px; font-size: 12px; background: rgba(0,0,0,0.2); padding: 8px; border-radius: 6px; justify-content: space-around;">
                         <div>Kcal: <strong id="aiKcalVal" style="color: var(--primary);">0</strong></div>
                         <div>B: <strong id="aiProteinVal">0g</strong></div>
@@ -803,8 +939,8 @@
                     <div id="aiGeneratedIngredients" style="font-size: 13px; line-height: 1.5; color: var(--text-main); white-space: pre-line; max-height: 250px; overflow-y: auto; padding-right: 5px;">
                         Recepto eiga...
                     </div>
-                    
-                    <button type="button" class="btn btn-primary w-100 mt-20" style="background: var(--success); font-size: 14px; padding: 10px;" onclick="app.addAiGeneratedMealToLog()">
+
+                    <button type="button" class="btn btn-primary w-100 mt-15" style="background: var(--success); font-size: 14px; padding: 10px;" onclick="app.addAiGeneratedMealToLog()">
                         <span class="material-icons-round">check_circle</span> Įtraukti į suvestinę
                     </button>
                 </div>
@@ -819,8 +955,7 @@
                 <h2 style="display: flex; align-items: center; gap: 8px; color: #ff5e62; font-size: 20px;">
                     <span class="material-icons-round">photo_camera</span> AI Maisto Atpažinimas
                 </h2>
-                <button class="icon-btn" onclick="app.closeModal('aiPhotoRecognitionModal')"><span
-                        class="material-icons-round">close</span></button>
+                <button class="icon-btn" onclick="app.closeModal('aiPhotoRecognitionModal')"><span class="material-icons-round">close</span></button>
             </div>
 
             <!-- Kai nėra API rakto -->
@@ -836,71 +971,62 @@
 
             <!-- Kai API raktas yra -->
             <div id="aiPhotoActiveWrapper" class="hidden">
-                <!-- Nuotraukos įkėlimo zona -->
                 <div id="aiPhotoUploadArea" style="display: flex; flex-direction: column; gap: 12px; padding: 10px 0;">
-                    <button type="button" class="btn btn-primary" style="background: linear-gradient(135deg, #ff5e62, #ff9966); border: none; padding: 14px; font-size: 15px; display: flex; align-items: center; justify-content: center; gap: 8px; border-radius: 8px;" onclick="document.getElementById('aiPhotoFileInputCamera').click()">
+                    <button type="button" class="btn btn-primary" style="background: linear-gradient(135deg, #ff5e62, #ff9966); border: none; padding: 14px; font-size: 15px;" onclick="document.getElementById('aiPhotoFileInputCamera').click()">
                         <span class="material-icons-round">photo_camera</span> Nufotografuoti maistą
                     </button>
-                    <button type="button" class="btn btn-primary" style="background: rgba(255,255,255,0.08); border: 1px solid var(--glass-border); padding: 12px; font-size: 14px; display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--text-main); border-radius: 8px;" onclick="document.getElementById('aiPhotoFileInputGallery').click()">
+                    <button type="button" class="btn btn-primary" style="background: rgba(255,255,255,0.08); border: 1px solid var(--glass-border); padding: 12px; font-size: 14px; color: var(--text-main);" onclick="document.getElementById('aiPhotoFileInputGallery').click()">
                         <span class="material-icons-round">image</span> Pasirinkti iš galerijos
                     </button>
-                    
+
                     <input type="file" id="aiPhotoFileInputCamera" accept="image/*" capture="environment" style="display: none;" onchange="app.handlePhotoUpload(event)">
                     <input type="file" id="aiPhotoFileInputGallery" accept="image/*" style="display: none;" onchange="app.handlePhotoUpload(event)">
                 </div>
 
-                <!-- Nuotraukos peržiūra -->
-                <div id="aiPhotoPreviewWrapper" class="hidden mt-20" style="text-align: center; position: relative; border-radius: 12px; overflow: hidden; max-height: 250px; background: #000; display: flex; align-items: center; justify-content: center;">
+                <div id="aiPhotoPreviewWrapper" class="hidden mt-15" style="text-align: center; position: relative; border-radius: 12px; overflow: hidden; max-height: 250px; background: #000; display: flex; align-items: center; justify-content: center;">
                     <img id="aiPhotoPreviewImg" style="max-width: 100%; max-height: 250px; object-fit: contain;">
                     <button class="icon-btn" style="position: absolute; top: 10px; right: 10px; background: rgba(0,0,0,0.6); color: #fff; border-radius: 50%; width: 36px; height: 36px;" onclick="app.resetPhotoUpload(event)">
                         <span class="material-icons-round">delete</span>
                     </button>
                 </div>
 
-                <!-- Patikslinimas -->
-                <div id="aiPhotoHintArea" class="form-group hidden mt-20">
+                <div id="aiPhotoHintArea" class="form-group hidden mt-15">
                     <label style="font-size: 13px; color: var(--text-muted); display: block; margin-bottom: 6px;">Papildomi patikslinimai AI (svoris, aliejus, gamyba):</label>
-                    <input type="text" id="aiPhotoHintInput" placeholder="Pvz. virti ryžiai, 200g vištienos krūtinėlė, 1 a.š. aliejaus..." style="width:100%; padding: 10px; border-radius: var(--radius-sm); border: 1px solid var(--glass-border); background: rgba(0,0,0,0.2); color: var(--text-main); font-size: 14px; outline:none;">
+                    <input type="text" id="aiPhotoHintInput" placeholder="Pvz. virti ryžiai, 200g vištienos krūtinėlė, 1 a.š. aliejaus..." style="padding: 10px; font-size: 14px;">
                 </div>
 
-                <!-- Mygtukas analizuoti -->
-                <button type="button" id="aiPhotoAnalyzeBtn" class="btn btn-primary w-100 mt-20 hidden" style="background: linear-gradient(135deg, #ff5e62, #ff9966); border:none;" onclick="app.analyzeFoodPhoto()">
+                <button type="button" id="aiPhotoAnalyzeBtn" class="btn btn-primary w-100 mt-15 hidden" style="background: linear-gradient(135deg, #ff5e62, #ff9966); border:none;" onclick="app.analyzeFoodPhoto()">
                     <span class="material-icons-round">analytics</span> Analizuoti nuotrauką
                 </button>
 
-                <!-- Krovimosi rodinys -->
                 <div id="aiPhotoLoader" class="text-center mt-20 hidden" style="color:#ff5e62; font-size: 14px; padding: 20px 0;">
                     <span class="material-icons-round" style="animation: spin 2s linear infinite; font-size: 32px;">sync</span><br>
                     <span style="margin-top: 8px; display: inline-block;">AI analizuoja nuotraukoje esantį maistą...</span>
                 </div>
 
-                <!-- Rezultato kortelė -->
-                <div id="aiPhotoResultCard" class="glass-card mt-20 hidden" style="border-left: 4px solid #ff5e62; padding: 15px;">
-                    <!-- Pavadinimas (redaguojamas) -->
+                <div id="aiPhotoResultCard" class="glass-card mt-15 hidden" style="border-left: 4px solid #ff5e62; padding: 15px;">
                     <div class="form-group" style="margin-bottom: 12px;">
                         <label style="font-size: 12px; color: var(--text-muted);">Patiekalas (redaguotina):</label>
-                        <input type="text" id="aiPhotoMealName" style="width:100%; padding: 8px; border-radius: var(--radius-sm); border: 1px solid var(--glass-border); background: rgba(0,0,0,0.2); color: var(--text-main); font-size: 14px; outline:none;">
+                        <input type="text" id="aiPhotoMealName" style="padding: 8px; font-size: 14px;">
                     </div>
 
-                    <!-- Maistinės vertės (redaguojamos) -->
                     <div style="display: flex; gap: 6px; margin-bottom: 12px; font-size: 12px; background: rgba(0,0,0,0.2); padding: 8px; border-radius: 6px; justify-content: space-around; flex-wrap: wrap;">
-                        <div style="text-align: center;">Kcal: <br><input type="number" id="aiPhotoKcalVal" style="width:45px; text-align: center; border:none; background:transparent; color: var(--primary); font-weight: bold; outline:none; border-bottom: 1px dashed var(--glass-border);"></div>
-                        <div style="text-align: center;">B (g): <br><input type="number" id="aiPhotoProteinVal" style="width:35px; text-align: center; border:none; background:transparent; color: var(--text-main); outline:none; border-bottom: 1px dashed var(--glass-border);"></div>
-                        <div style="text-align: center;">R (g): <br><input type="number" id="aiPhotoFatVal" style="width:35px; text-align: center; border:none; background:transparent; color: var(--text-main); outline:none; border-bottom: 1px dashed var(--glass-border);"></div>
-                        <div style="text-align: center;">A (g): <br><input type="number" id="aiPhotoCarbsVal" style="width:35px; text-align: center; border:none; background:transparent; color: var(--text-main); outline:none; border-bottom: 1px dashed var(--glass-border);"></div>
-                        <div style="text-align: center;">S (g): <br><input type="number" id="aiPhotoFiberVal" style="width:35px; text-align: center; border:none; background:transparent; color: var(--text-main); outline:none; border-bottom: 1px dashed var(--glass-border);"></div>
+                        <div style="text-align: center;">Kcal: <br><input type="number" id="aiPhotoKcalVal" style="width:45px; text-align: center; border:none; background:transparent; color: var(--primary); font-weight: bold; outline:none; border-bottom: 1px dashed var(--glass-border); padding: 2px;"></div>
+                        <div style="text-align: center;">B (g): <br><input type="number" id="aiPhotoProteinVal" style="width:35px; text-align: center; border:none; background:transparent; color: var(--text-main); outline:none; border-bottom: 1px dashed var(--glass-border); padding: 2px;"></div>
+                        <div style="text-align: center;">R (g): <br><input type="number" id="aiPhotoFatVal" style="width:35px; text-align: center; border:none; background:transparent; color: var(--text-main); outline:none; border-bottom: 1px dashed var(--glass-border); padding: 2px;"></div>
+                        <div style="text-align: center;">A (g): <br><input type="number" id="aiPhotoCarbsVal" style="width:35px; text-align: center; border:none; background:transparent; color: var(--text-main); outline:none; border-bottom: 1px dashed var(--glass-border); padding: 2px;"></div>
+                        <div style="text-align: center;">S (g): <br><input type="number" id="aiPhotoFiberVal" style="width:35px; text-align: center; border:none; background:transparent; color: var(--text-main); outline:none; border-bottom: 1px dashed var(--glass-border); padding: 2px;"></div>
                     </div>
 
-                    <!-- Ingredientai (redaguojami) -->
                     <div class="form-group" style="margin-bottom: 12px;">
                         <label style="font-size: 12px; color: var(--text-muted);">Apytikslės dalys ir gamyba:</label>
                         <textarea id="aiPhotoIngredients" rows="3" style="width:100%; padding: 8px; border-radius: var(--radius-sm); border: 1px solid var(--glass-border); background: rgba(0,0,0,0.2); color: var(--text-main); font-size: 13px; outline:none; resize: vertical; line-height: 1.4;"></textarea>
-                        <button type="button" id="aiPhotoRecalculateBtn" class="btn" style="background: rgba(255, 255, 255, 0.08); border: 1px solid var(--glass-border); color: var(--text-main); font-size: 12px; padding: 8px; border-radius: 6px; width: 100%; display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 8px;" onclick="app.recalculatePhotoMacros()">
+                        <button type="button" id="aiPhotoRecalculateBtn" class="btn" style="background: rgba(255, 255, 255, 0.08); border: 1px solid var(--glass-border); color: var(--text-main); font-size: 12px; padding: 8px; border-radius: 6px; width: 100%; margin-top: 8px;" onclick="app.recalculatePhotoMacros()">
                             <span class="material-icons-round" style="font-size: 16px;">refresh</span> Perskaičiuoti maistinę vertę su AI
                         </button>
                     </div>
 
-                    <button type="button" class="btn btn-primary w-100 mt-20" style="background: var(--success); font-size: 14px; padding: 10px;" onclick="app.addPhotoMealToLog()">
+                    <button type="button" class="btn btn-primary w-100 mt-10" style="background: var(--success); font-size: 14px; padding: 10px;" onclick="app.addPhotoMealToLog()">
                         <span class="material-icons-round">check_circle</span> Įtraukti į suvestinę
                     </button>
                 </div>
@@ -915,58 +1041,68 @@
                 <h2 style="display: flex; align-items: center; gap: 8px; color: #a371f7;">
                     <span class="material-icons-round">auto_awesome</span> AI Padėjėjas
                 </h2>
-                <button class="icon-btn" onclick="app.closeModal('aiHubModal')"><span
-                        class="material-icons-round">close</span></button>
+                <button class="icon-btn" onclick="app.closeModal('aiHubModal')"><span class="material-icons-round">close</span></button>
             </div>
             <div style="display: flex; flex-direction: column; gap: 12px; padding: 10px 0;">
-                <button class="btn btn-primary w-100"
-                    style="background: linear-gradient(135deg, #a371f7, #6e40c9); border: none; padding: 16px; font-size: 15px; display: flex; align-items: center; justify-content: center; gap: 8px;"
-                    onclick="app.closeModal('aiHubModal'); app.generateMealSuggestion();">
+                <button class="btn btn-ai w-100" style="padding: 16px; font-size: 15px;" onclick="app.closeModal('aiHubModal'); app.generateMealSuggestion();">
                     <span class="material-icons-round">lightbulb</span> Pasiūlyti patiekalą / receptą
                 </button>
-                <button class="btn btn-primary w-100"
-                    style="background: linear-gradient(135deg, #ff5e62, #ff9966); border: none; padding: 16px; font-size: 15px; display: flex; align-items: center; justify-content: center; gap: 8px;"
-                    onclick="app.closeModal('aiHubModal'); app.openPhotoRecognitionModal();">
+                <button class="btn btn-primary w-100" style="background: linear-gradient(135deg, #ff5e62, #ff9966); border: none; padding: 16px; font-size: 15px;" onclick="app.closeModal('aiHubModal'); app.openPhotoRecognitionModal();">
                     <span class="material-icons-round">photo_camera</span> Atpažinti maistą iš nuotraukos
                 </button>
             </div>
         </div>
     </div>
 
-    <!-- Quick Add Modal -->
+    <!-- Quick Add Modal (Upgraded with Frequent / Favorites / Yesterday / Custom tabs) -->
     <div id="quickAddModal" class="modal">
         <div class="modal-content glass" style="max-height: 90vh; display: flex; flex-direction: column;">
-            <div class="modal-header">
-                <h2>Greitas Pridėjimas</h2>
-                <button class="icon-btn" onclick="app.closeModal('quickAddModal')"><span
-                        class="material-icons-round">close</span></button>
+            <div class="modal-header" style="margin-bottom: 12px;">
+                <h2>Pridėti maistą</h2>
+                <button class="icon-btn" onclick="app.closeModal('quickAddModal')"><span class="material-icons-round">close</span></button>
             </div>
-            
+
+            <!-- Meal Slot Selector inside Quick Add -->
+            <div class="meal-slot-pills mb-10" id="quickAddMealSlotPills">
+                <button type="button" class="meal-slot-pill" data-slot="breakfast" onclick="app.selectMealSlot('quickAddMealSlotPills', 'breakfast')">Pusryčiai</button>
+                <button type="button" class="meal-slot-pill" data-slot="lunch" onclick="app.selectMealSlot('quickAddMealSlotPills', 'lunch')">Pietūs</button>
+                <button type="button" class="meal-slot-pill" data-slot="dinner" onclick="app.selectMealSlot('quickAddMealSlotPills', 'dinner')">Vakarienė</button>
+                <button type="button" class="meal-slot-pill" data-slot="snack" onclick="app.selectMealSlot('quickAddMealSlotPills', 'snack')">Užkandis</button>
+            </div>
+
             <!-- Quick search input -->
-            <div class="search-bar" style="margin-bottom: 12px;">
+            <div class="search-bar mb-10">
                 <span class="material-icons-round">search</span>
                 <input type="text" id="quickSearchInput" placeholder="Ieškoti produkto ar recepto..." oninput="app.searchQuickAdd(this.value)">
+                <button type="button" id="clearQuickSearchBtn" class="icon-btn clear-search-btn hidden" onclick="app.clearSearch('quickSearchInput')">
+                    <span class="material-icons-round" style="font-size: 18px;">close</span>
+                </button>
             </div>
-            
-            <!-- Results list -->
-            <ul id="quickSearchResults" class="item-list" style="overflow-y: auto; max-height: 250px; margin-bottom: 15px;">
+
+            <!-- Quick Mode Chips -->
+            <div class="filter-chips mb-10" id="quickAddTabs">
+                <button type="button" class="filter-chip active" data-qtab="frequent" onclick="app.setQuickAddTab('frequent')">Dažniausi</button>
+                <button type="button" class="filter-chip" data-qtab="favorites" onclick="app.setQuickAddTab('favorites')">★ Mėgstami</button>
+                <button type="button" class="filter-chip" data-qtab="yesterday" onclick="app.setQuickAddTab('yesterday')">Vakar</button>
+                <button type="button" class="filter-chip" data-qtab="custom" onclick="app.setQuickAddTab('custom')">+ Greitos kcal</button>
+            </div>
+
+            <!-- Search / Quick List Results -->
+            <ul id="quickSearchResults" class="item-list" style="overflow-y: auto; max-height: 44vh; flex: 1; margin-bottom: 10px;">
                 <!-- Results dynamically loaded here -->
             </ul>
-            
-            <hr style="border:none; border-top: 1px solid var(--glass-border); margin: 10px 0;">
-            
-            <!-- Custom logging form -->
-            <form id="quickCustomLogForm" style="display: flex; flex-direction: column; gap: 10px;">
-                <h3 style="font-size: 14px; color: var(--primary);">Pridėti greitas kalorijas (Custom)</h3>
+
+            <!-- Custom logging form (shown in 'custom' tab) -->
+            <form id="quickCustomLogForm" class="hidden" style="display: flex; flex-direction: column; gap: 10px; margin-bottom: 10px;">
                 <div class="form-group row" style="margin-bottom: 0;">
                     <div class="col" style="flex: 2;">
-                        <input type="text" id="quickCustomName" placeholder="Pavadinimas (nebūtina)" style="padding: 10px; font-size: 14px;">
+                        <input type="text" id="quickCustomName" placeholder="Pavadinimas (pvz. Kava su pienu)" style="padding: 10px; font-size: 14px;">
                     </div>
                     <div class="col">
                         <input type="number" id="quickCustomKcal" placeholder="Kcal" required style="padding: 10px; font-size: 14px;" min="0">
                     </div>
                 </div>
-                <div class="form-group row" style="margin-bottom: 10px;">
+                <div class="form-group row" style="margin-bottom: 4px;">
                     <div class="col">
                         <input type="text" inputmode="decimal" id="quickCustomProtein" placeholder="B (g)" style="padding: 8px; font-size: 12px;" min="0" step="0.1">
                     </div>
@@ -980,17 +1116,17 @@
                         <input type="text" inputmode="decimal" id="quickCustomFiber" placeholder="S (g)" style="padding: 8px; font-size: 12px;" min="0" step="0.1" value="0">
                     </div>
                 </div>
-                <button type="submit" class="btn btn-primary w-100" style="padding: 10px; font-size: 14px;">
-                    <span class="material-icons-round">check_circle</span> Pridėti greitą įrašą
+                <button type="submit" class="btn btn-primary w-100" style="padding: 11px; font-size: 14px;">
+                    <span class="material-icons-round">check_circle</span> Pridėti įrašą
                 </button>
             </form>
-            
-            <div style="display: flex; gap: 8px; margin-top: 15px;">
-                <button type="button" class="btn btn-primary" style="flex: 1; padding: 10px; font-size: 13px; background: var(--primary);" onclick="app.closeModal('quickAddModal'); app.startBarcodeScanner();">
+
+            <div style="display: flex; gap: 8px; padding-top: 8px; border-top: 1px solid var(--glass-border);">
+                <button type="button" class="btn btn-primary btn-compact" style="flex: 1; background: #388bfd;" onclick="app.closeModal('quickAddModal'); app.startBarcodeScanner();">
                     <span class="material-icons-round">qr_code_scanner</span> Skenuoti
                 </button>
-                <button type="button" class="btn btn-primary" style="flex: 1; padding: 10px; font-size: 13px; background: var(--success);" onclick="app.closeModal('quickAddModal'); app.showModal('searchOnlineModal');">
-                    <span class="material-icons-round">travel_explore</span> Ieškoti internete
+                <button type="button" class="btn btn-primary btn-compact" style="flex: 1; background: var(--success);" onclick="app.closeModal('quickAddModal'); app.showModal('searchOnlineModal');">
+                    <span class="material-icons-round">travel_explore</span> Ieškoti bazėje
                 </button>
             </div>
         </div>
@@ -1001,8 +1137,7 @@
         <div class="modal-content glass" style="max-height: 90vh; display: flex; flex-direction: column;">
             <div class="modal-header">
                 <h2>Skenuoti barkodą</h2>
-                <button class="icon-btn" onclick="app.stopBarcodeScanner()"><span
-                        class="material-icons-round">close</span></button>
+                <button class="icon-btn" onclick="app.stopBarcodeScanner()"><span class="material-icons-round">close</span></button>
             </div>
             <div id="barcodeReader" style="width: 100%; border-radius: 12px; overflow: hidden;"></div>
             <div id="barcodeStatus" class="text-center mt-20" style="font-size: 14px; color: var(--text-muted);">
@@ -1026,7 +1161,10 @@
         </div>
     </div>
 
-    <script src="app.js?v=2.7"></script>
+    <!-- Toast Notification Container -->
+    <div id="toastContainer" class="toast-container"></div>
+
+    <script src="app.js?v=3.0"></script>
 </body>
 
 </html>

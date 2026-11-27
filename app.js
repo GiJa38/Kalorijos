@@ -1,11 +1,35 @@
 /**
- * Kalorijų Skaičiuoklė - Pagrindinė Logika
+ * Kalorijų Skaičiuoklė v3.0 - Pagrindinė Logika
  */
 
 const app = {
     chartInstance: null,
-    historyTimeframe: 7, // Kiek dienų rodyti grafike
+    caloriesChartInstance: null,
+    historyTimeframe: 7,
+    historyTab: 'macros',
     detectedModels: null,
+    selectedDate: null,
+    foodFilter: 'all',
+    mealFilter: 'all',
+    quickAddTab: 'frequent',
+    activeMealSlot: 'breakfast',
+    selectedIngredientFoodId: null,
+    editingFoodId: null,
+    editingMealId: null,
+    editingConsumedBase: null,
+    lastInsightsKey: null,
+    lastAiGeneratedMeal: null,
+    currentPhotoBase64: null,
+    currentPhotoMimeType: null,
+    barcodeScanner: null,
+
+    mealSlotsMeta: [
+        { key: 'breakfast', label: 'Pusryčiai', icon: 'free_breakfast' },
+        { key: 'lunch', label: 'Pietūs', icon: 'lunch_dining' },
+        { key: 'dinner', label: 'Vakarienė', icon: 'dinner_dining' },
+        { key: 'snack', label: 'Užkandžiai', icon: 'cookie' }
+    ],
+
     // Duomenų struktūra LocalStorage
     data: {
         profile: {
@@ -15,27 +39,28 @@ const app = {
             weight: '',
             activity: '1.2',
             goal: 0,
-            eatBackCalories: true,
             avoidDairyInEvening: false,
             geminiApiKey: '',
             selectedAiModel: '',
-            tdee: 0, // Total Daily Energy Expenditure (Poreikis)
+            tdee: 0,
             macros: { protein: 0, fat: 0, carbs: 0, fiber: 0 }
         },
         foods: [],
-        meals: [], // Sukurti patiekalai/receptai
+        meals: [],
         consumedToday: {
-            date: new Date().toISOString().split('T')[0],
-            trainingKcal: 0,
+            date: '',
             items: [],
             totalKcal: 0,
             totalProtein: 0,
             totalFat: 0,
             totalCarbs: 0,
-            totalFiber: 0
+            totalFiber: 0,
+            weight: 0,
+            weightLogged: false
         },
         history: [],
-        recentAiSuggestions: []
+        recentAiSuggestions: [],
+        _usageBootstrapped: false
     },
 
     // Laikinoji atmintis kuriant patiekalą
@@ -49,29 +74,125 @@ const app = {
         totalFiber: 0
     },
 
-    init() {
+    // --- PAGALBINĖS FUNKCIJOS ---
+    getLocalDateStr(dateObj = new Date()) {
+        const y = dateObj.getFullYear();
+        const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+        const d = String(dateObj.getDate()).padStart(2, '0');
+        return `${y}-${m}-${d}`;
+    },
 
+    parseDateStr(dateStr) {
+        const [y, m, d] = dateStr.split('-').map(Number);
+        return new Date(y, m - 1, d);
+    },
+
+    addDaysToDateStr(dateStr, delta) {
+        const dt = this.parseDateStr(dateStr);
+        dt.setDate(dt.getDate() + delta);
+        return this.getLocalDateStr(dt);
+    },
+
+    escapeHtml(str) {
+        if (str === null || str === undefined) return '';
+        return String(str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    },
+
+    getDefaultMealSlot() {
+        const hour = new Date().getHours();
+        if (hour < 11) return 'breakfast';
+        if (hour < 16) return 'lunch';
+        if (hour < 20) return 'dinner';
+        return 'snack';
+    },
+
+    inferMealSlot(item) {
+        if (item && item.mealType && ['breakfast', 'lunch', 'dinner', 'snack'].includes(item.mealType)) {
+            return item.mealType;
+        }
+        if (item && typeof item.timestamp === 'string' && item.timestamp.includes(':')) {
+            const hour = parseInt(item.timestamp.split(':')[0], 10);
+            if (!isNaN(hour)) {
+                if (hour < 11) return 'breakfast';
+                if (hour < 16) return 'lunch';
+                if (hour < 20) return 'dinner';
+                return 'snack';
+            }
+        }
+        return 'snack';
+    },
+
+    showToast(message, type = 'success') {
+        const container = document.getElementById('toastContainer');
+        if (!container) return;
+
+        const toast = document.createElement('div');
+        toast.className = `toast ${type === 'error' ? 'toast-error' : type === 'info' ? 'toast-info' : ''}`;
+        const iconName = type === 'error' ? 'error_outline' : type === 'info' ? 'info' : 'check_circle';
+        const iconColor = type === 'error' ? 'var(--danger)' : type === 'info' ? 'var(--primary)' : 'var(--success)';
+
+        toast.innerHTML = `
+            <span class="material-icons-round" style="font-size: 18px; color: ${iconColor};">${iconName}</span>
+            <span>${this.escapeHtml(message)}</span>
+        `;
+        container.appendChild(toast);
+
+        setTimeout(() => {
+            toast.classList.add('toast-out');
+            setTimeout(() => toast.remove(), 240);
+        }, 2600);
+    },
+
+    init() {
+        this.data.consumedToday.date = this.getLocalDateStr();
         this.loadData();
+        this.selectedDate = this.data.consumedToday.date;
+        this.activeMealSlot = this.getDefaultMealSlot();
+
         this.setupNavigation();
         this.setupDate();
         this.setupProfileForm();
         this.setupAddFoodForm();
         this.setupMealForm();
+        this.setupIngredientAutocomplete();
         this.setupConsumeForm();
+        this.setupEditConsumedForm();
         this.setupOnlineSearch();
         this.setupQuickCustomLogForm();
+        this.setupModalBackdropClose();
 
-        this.updateProfileUI(); // Atnaujina profilio formos laukus
-        this.calculateDailyNeeds(); // Perskaičiuoja normą
+        this.updateProfileUI();
+        this.calculateDailyNeeds();
+        this.updateDateSwitcherUI();
         this.renderFoodsList();
         this.renderMealsList();
         this.renderTodayMeals();
-        this.renderHistory();
-        this.updateSummaryUI(); // Atnaujina suvestinę pagrindiniame lange
+        this.updateSummaryUI();
+    },
+
+    setupModalBackdropClose() {
+        document.querySelectorAll('.modal').forEach(modal => {
+            modal.addEventListener('click', (e) => {
+                if (e.target === modal) {
+                    if (modal.id === 'barcodeScannerModal') {
+                        this.stopBarcodeScanner();
+                    } else if (modal.id === 'addMealModal') {
+                        this.closeMealModal();
+                    } else {
+                        this.closeModal(modal.id);
+                    }
+                }
+            });
+        });
     },
 
     resetApp() {
-        if (confirm("Ar tikrai norite ištrinti absoliučiai visus duomenis (istoriją, profilio svorį, patiekalus)?\nTai atstatys aplikaciją į pradinę būseną.")) {
+        if (confirm("Ar tikrai norite ištrinti absoliučiai visus duomenis (istoriją, profilio svorį, produktus, patiekalus)?\nTai atstatys programėlę į pradinę būseną.")) {
             localStorage.removeItem('kalorijos_db');
             window.location.reload();
         }
@@ -79,17 +200,18 @@ const app = {
 
     exportData() {
         const dataStr = localStorage.getItem('kalorijos_db');
-        if (!dataStr) return alert("Nerasta jokių duomenų išsaugojimui.");
+        if (!dataStr) return this.showToast("Nerasta jokių duomenų išsaugojimui.", 'error');
         const blob = new Blob([dataStr], { type: "application/json" });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        const dateStr = new Date().toISOString().split('T')[0];
+        const dateStr = this.getLocalDateStr();
         a.download = `kalorijos_kopija_${dateStr}.json`;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
+        this.showToast("Duomenų kopija atsisiųsta!", 'success');
     },
 
     importData(event) {
@@ -100,19 +222,19 @@ const app = {
             try {
                 const importedData = JSON.parse(e.target.result);
                 if (importedData && importedData.profile) {
-                    if (confirm("Ar tikrai norite perrašyti dabartinius duomenis? Aplikacija bus perkrauta.")) {
+                    if (confirm("Ar tikrai norite perrašyti dabartinius duomenis? Programėlė bus perkrauta.")) {
                         localStorage.setItem('kalorijos_db', JSON.stringify(importedData));
                         window.location.reload();
                     }
                 } else {
-                    alert("Neatpažintas failo formatas.");
+                    this.showToast("Neatpažintas failo formatas.", 'error');
                 }
             } catch (err) {
-                alert("Klaida skaitant failą.");
+                this.showToast("Klaida skaitant failą.", 'error');
             }
         };
         reader.readAsText(file);
-        event.target.value = ''; // Reset input
+        event.target.value = '';
     },
 
     // --- DUOMENŲ SAUGOJIMAS IR UŽKROVIMAS ---
@@ -122,101 +244,257 @@ const app = {
 
     loadData() {
         const saved = localStorage.getItem('kalorijos_db');
-        if (saved) {
-            const parsed = JSON.parse(saved);
+        const today = this.getLocalDateStr();
 
-            // Patikriname ar prasidėjo nauja diena
-            const today = new Date().toISOString().split('T')[0];
-            if (parsed.consumedToday && parsed.consumedToday.date !== today) {
-                // Išsaugome vakarykštę dieną į istoriją, jei buvo veiklos
-                if (!parsed.history) parsed.history = [];
-                if (parsed.consumedToday.totalKcal > 0 || parsed.consumedToday.steps > 0 || parsed.consumedToday.trainingKcal > 0) {
-                    parsed.history.push({
-                        date: parsed.consumedToday.date,
-                        totalKcal: parsed.consumedToday.totalKcal,
-                        totalProtein: parsed.consumedToday.totalProtein,
-                        totalFat: parsed.consumedToday.totalFat,
-                        totalCarbs: parsed.consumedToday.totalCarbs,
-                        totalFiber: parsed.consumedToday.totalFiber || 0,
-                        trainingKcal: parsed.consumedToday.trainingKcal || 0,
-                        tdee: parsed.profile ? parsed.profile.tdee : 0,
-                        weight: parsed.profile ? parsed.profile.weight : 0,
-                        items: parsed.consumedToday.items || []
-                    });
+        if (!saved) {
+            this.data.consumedToday.date = today;
+            return;
+        }
+
+        const parsed = JSON.parse(saved);
+        if (!parsed.history) parsed.history = [];
+        if (!parsed.foods) parsed.foods = [];
+        if (!parsed.meals) parsed.meals = [];
+        if (!parsed.recentAiSuggestions) parsed.recentAiSuggestions = [];
+
+        // Patikriname ar prasidėjo nauja diena
+        if (parsed.consumedToday && parsed.consumedToday.date && parsed.consumedToday.date !== today) {
+            const oldDay = parsed.consumedToday;
+            const hasActivity = (oldDay.totalKcal > 0) ||
+                (oldDay.items && oldDay.items.length > 0) ||
+                oldDay.weightLogged;
+
+            if (hasActivity) {
+                const existingIdx = parsed.history.findIndex(h => h.date === oldDay.date);
+                const archiveEntry = {
+                    date: oldDay.date,
+                    totalKcal: oldDay.totalKcal || 0,
+                    totalProtein: oldDay.totalProtein || 0,
+                    totalFat: oldDay.totalFat || 0,
+                    totalCarbs: oldDay.totalCarbs || 0,
+                    totalFiber: oldDay.totalFiber || 0,
+                    tdee: oldDay.tdee || (parsed.profile ? parsed.profile.tdee : 0),
+                    weight: oldDay.weight || (parsed.profile ? parsed.profile.weight : 0),
+                    weightLogged: !!oldDay.weightLogged,
+                    items: oldDay.items || []
+                };
+                if (existingIdx !== -1) {
+                    parsed.history[existingIdx] = archiveEntry;
+                } else {
+                    parsed.history.push(archiveEntry);
                 }
+            }
 
-                // Reset dienos suvestinę
+            // Jei šiandienos data jau buvo sukurta istorijoje (pvz. retrospektyviai), perkeliam į consumedToday
+            const todayHistIdx = parsed.history.findIndex(h => h.date === today);
+            if (todayHistIdx !== -1) {
+                parsed.consumedToday = parsed.history[todayHistIdx];
+                parsed.history.splice(todayHistIdx, 1);
+            } else {
                 parsed.consumedToday = {
                     date: today,
-                    trainingKcal: 0,
                     items: [],
-                    totalKcal: 0, totalProtein: 0, totalFat: 0, totalCarbs: 0, totalFiber: 0
+                    totalKcal: 0,
+                    totalProtein: 0,
+                    totalFat: 0,
+                    totalCarbs: 0,
+                    totalFiber: 0,
+                    weight: 0,
+                    weightLogged: false
                 };
             }
+        } else if (!parsed.consumedToday) {
+            parsed.consumedToday = {
+                date: today,
+                items: [],
+                totalKcal: 0,
+                totalProtein: 0,
+                totalFat: 0,
+                totalCarbs: 0,
+                totalFiber: 0,
+                weight: 0,
+                weightLogged: false
+            };
+        }
 
-            // Atgalinis suderinamumas / Migracija: Skaidulos
-            if (parsed.profile && parsed.profile.macros && parsed.profile.macros.fiber === undefined) {
-                parsed.profile.macros.fiber = 0;
+        // Atgalinis suderinamumas: Skaidulos
+        if (parsed.profile && parsed.profile.macros && parsed.profile.macros.fiber === undefined) {
+            parsed.profile.macros.fiber = 0;
+        }
+        if (parsed.consumedToday.totalFiber === undefined) {
+            parsed.consumedToday.totalFiber = 0;
+        }
+        if (parsed.consumedToday.weight === undefined) {
+            parsed.consumedToday.weight = 0;
+        }
+
+        parsed.history = parsed.history.map(h => {
+            if (!h.totalFiber) {
+                if (h.items && Array.isArray(h.items)) {
+                    h.totalFiber = h.items.reduce((sum, item) => sum + (item.fiber || 0), 0);
+                } else {
+                    h.totalFiber = 0;
+                }
             }
-            if (parsed.consumedToday && parsed.consumedToday.totalFiber === undefined) {
-                parsed.consumedToday.totalFiber = 0;
-            }
-            if (parsed.history) {
-                parsed.history = parsed.history.map(h => {
-                    if (!h.totalFiber) { // Matches undefined or 0
-                        if (h.items && Array.isArray(h.items)) {
-                            h.totalFiber = h.items.reduce((sum, item) => sum + (item.fiber || 0), 0);
+            return h;
+        }).sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+
+        // Migracija produktams (skaidulos, mėgstami, dažnumas)
+        parsed.foods = parsed.foods.map(f => ({
+            ...f,
+            fiber: f.fiber !== undefined ? f.fiber : 0,
+            isFavorite: !!f.isFavorite,
+            useCount: f.useCount || 0,
+            lastUsed: f.lastUsed || 0,
+            lastAmount: f.lastAmount || null,
+            lastUnit: f.lastUnit || null
+        }));
+
+        // Migracija receptams (skaidulos, porcijos, mėgstami, dažnumas)
+        parsed.meals = parsed.meals.map(m => {
+            let calculatedFiber = 0;
+            if (m.ingredients && Array.isArray(m.ingredients)) {
+                m.ingredients = m.ingredients.map(ing => {
+                    if (ing.fiber === undefined) {
+                        const food = parsed.foods.find(f => f.id === ing.foodId || f.name === ing.name);
+                        if (food && food.fiber > 0) {
+                            let multiplier = 0;
+                            if (food.kcal > 0) multiplier = ing.kcal / food.kcal;
+                            else if (food.protein > 0) multiplier = ing.protein / food.protein;
+                            else if (food.carbs > 0) multiplier = ing.carbs / food.carbs;
+                            else if (food.fat > 0) multiplier = ing.fat / food.fat;
+                            else multiplier = (ing.weight || 0) / 100;
+                            ing.fiber = food.fiber * multiplier;
                         } else {
-                            h.totalFiber = 0;
+                            ing.fiber = 0;
                         }
                     }
-                    return h;
+                    calculatedFiber += (ing.fiber || 0);
+                    return ing;
                 });
             }
-            if (parsed.foods) {
-                parsed.foods = parsed.foods.map(f => {
-                    if (f.fiber === undefined) f.fiber = 0;
-                    return f;
-                });
-            }
-            if (parsed.meals) {
-                parsed.meals = parsed.meals.map(m => {
-                    let calculatedFiber = 0;
-                    if (m.ingredients && Array.isArray(m.ingredients)) {
-                        m.ingredients = m.ingredients.map(ing => {
-                            if (ing.fiber === undefined) {
-                                const food = parsed.foods ? parsed.foods.find(f => f.id === ing.foodId || f.name === ing.name) : null;
-                                if (food && food.fiber > 0) {
-                                    let multiplier = 0;
-                                    if (food.kcal > 0) multiplier = ing.kcal / food.kcal;
-                                    else if (food.protein > 0) multiplier = ing.protein / food.protein;
-                                    else if (food.carbs > 0) multiplier = ing.carbs / food.carbs;
-                                    else if (food.fat > 0) multiplier = ing.fat / food.fat;
-                                    else multiplier = ing.weight / 100;
-                                    
-                                    ing.fiber = food.fiber * multiplier;
-                                } else {
-                                    ing.fiber = 0;
-                                }
-                            }
-                            calculatedFiber += (ing.fiber || 0);
-                            return ing;
-                        });
-                    }
-                    m.totalFiber = calculatedFiber;
-                    m.fiber = calculatedFiber;
-                    return m;
-                });
-            }
+            return {
+                ...m,
+                totalFiber: calculatedFiber,
+                fiber: calculatedFiber,
+                servings: m.servings && m.servings > 0 ? m.servings : 1,
+                isFavorite: !!m.isFavorite,
+                useCount: m.useCount || 0,
+                lastUsed: m.lastUsed || 0,
+                lastAmount: m.lastAmount || null,
+                lastUnit: m.lastUnit || null
+            };
+        });
 
-            // Atgalinis suderinamumas senesniems išsaugojimams
-            if (parsed.profile.eatBackCalories === undefined) parsed.profile.eatBackCalories = true;
-            if (parsed.profile.avoidDairyInEvening === undefined) parsed.profile.avoidDairyInEvening = false;
-            if (parsed.consumedToday && parsed.consumedToday.trainingKcal === undefined) parsed.consumedToday.trainingKcal = 0;
-            if (!parsed.history) parsed.history = [];
-            if (!parsed.recentAiSuggestions) parsed.recentAiSuggestions = [];
+        // Vienkartinis naudojimo dažnumo paskaičiavimas iš esamos istorijos
+        if (!parsed._usageBootstrapped) {
+            const countsByName = {};
+            const allDays = [...parsed.history, parsed.consumedToday];
+            allDays.forEach(day => {
+                (day.items || []).forEach(it => {
+                    if (!it.name) return;
+                    const key = it.name.toLowerCase();
+                    countsByName[key] = (countsByName[key] || 0) + 1;
+                });
+            });
+            parsed.foods.forEach(f => {
+                const c = countsByName[f.name.toLowerCase()] || 0;
+                if (c > f.useCount) f.useCount = c;
+            });
+            parsed.meals.forEach(m => {
+                const c = countsByName[m.name.toLowerCase()] || 0;
+                if (c > m.useCount) m.useCount = c;
+            });
+            parsed._usageBootstrapped = true;
+        }
 
-            this.data = { ...this.data, ...parsed };
+        if (parsed.profile.avoidDairyInEvening === undefined) parsed.profile.avoidDairyInEvening = false;
+
+        this.data = { ...this.data, ...parsed };
+        this.saveData();
+    },
+
+    // --- DIENOS DUOMENŲ VALDYMAS (ŠIANDIEN IR ANKSTESNĖS DIENOS) ---
+    getActiveDayRecord(createIfMissing = false) {
+        const targetDate = this.selectedDate || this.data.consumedToday.date;
+        if (targetDate === this.data.consumedToday.date) {
+            return this.data.consumedToday;
+        }
+
+        let histRec = this.data.history.find(h => h.date === targetDate);
+        if (!histRec && createIfMissing) {
+            histRec = {
+                date: targetDate,
+                totalKcal: 0,
+                totalProtein: 0,
+                totalFat: 0,
+                totalCarbs: 0,
+                totalFiber: 0,
+                tdee: this.data.profile.tdee || 0,
+                weight: 0,
+                weightLogged: false,
+                items: []
+            };
+            this.data.history.push(histRec);
+            this.data.history.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+        }
+        return histRec || null;
+    },
+
+    recalculateDayTotals(dayRec) {
+        if (!dayRec) return;
+        const items = dayRec.items || [];
+        dayRec.totalKcal = items.reduce((s, i) => s + (i.kcal || 0), 0);
+        dayRec.totalProtein = items.reduce((s, i) => s + (i.protein || 0), 0);
+        dayRec.totalFat = items.reduce((s, i) => s + (i.fat || 0), 0);
+        dayRec.totalCarbs = items.reduce((s, i) => s + (i.carbs || 0), 0);
+        dayRec.totalFiber = items.reduce((s, i) => s + (i.fiber || 0), 0);
+    },
+
+    changeDate(deltaDays) {
+        const today = this.data.consumedToday.date;
+        const nextDate = this.addDaysToDateStr(this.selectedDate || today, deltaDays);
+        if (nextDate > today) return; // Neleidžiame eiti į ateitį
+        this.selectedDate = nextDate;
+        this.updateDateSwitcherUI();
+        this.updateSummaryUI();
+        this.renderTodayMeals();
+    },
+
+    goToToday() {
+        this.selectedDate = this.data.consumedToday.date;
+        this.updateDateSwitcherUI();
+        this.updateSummaryUI();
+        this.renderTodayMeals();
+    },
+
+    updateDateSwitcherUI() {
+        const today = this.data.consumedToday.date;
+        const yesterday = this.addDaysToDateStr(today, -1);
+        const sel = this.selectedDate || today;
+
+        const labelEl = document.getElementById('selectedDateLabel');
+        const backBtn = document.getElementById('backToTodayBtn');
+        const nextBtn = document.getElementById('nextDateBtn');
+        const headingEl = document.getElementById('dayMealsHeading');
+
+        if (labelEl) {
+            const dt = this.parseDateStr(sel);
+            const shortFmt = dt.toLocaleDateString('lt-LT', { month: 'long', day: 'numeric' });
+            if (sel === today) {
+                labelEl.innerText = `Šiandien, ${shortFmt}`;
+            } else if (sel === yesterday) {
+                labelEl.innerText = `Vakar, ${shortFmt}`;
+            } else {
+                const weekday = dt.toLocaleDateString('lt-LT', { weekday: 'short' });
+                labelEl.innerText = `${weekday.charAt(0).toUpperCase() + weekday.slice(1)}, ${shortFmt}`;
+            }
+        }
+
+        if (backBtn) backBtn.classList.toggle('hidden', sel === today);
+        if (nextBtn) nextBtn.disabled = (sel >= today);
+        if (headingEl) {
+            headingEl.innerText = sel === today ? 'Šiandien suvalgyta' : sel === yesterday ? 'Vakar suvalgyta' : 'Dienos valgiai';
         }
     },
 
@@ -224,66 +502,85 @@ const app = {
     setupNavigation() {
         const navItems = document.querySelectorAll('.nav-item');
         const views = document.querySelectorAll('.view-section');
+        const fab = document.getElementById('fabQuickAdd');
 
         navItems.forEach(item => {
             item.addEventListener('click', () => {
-                // Nuimti active klasę nuo visų
                 navItems.forEach(n => n.classList.remove('active'));
                 views.forEach(v => {
                     v.classList.remove('active');
                     v.classList.add('hidden');
                 });
 
-                // Uždėti active klasę ant pasirinkto
                 item.classList.add('active');
                 const targetId = item.getAttribute('data-target');
                 const targetView = document.getElementById(targetId);
                 targetView.classList.remove('hidden');
                 targetView.classList.add('active');
 
-                // Jei atidaroma istorija, perpaišome, kad grafikas atsinaujintų teisingais matmenimis
+                // Rodyti FAB tik Suvestinėje ir Virtuvėje
+                if (fab) {
+                    fab.classList.toggle('hidden', targetId === 'view-profile' || targetId === 'view-history');
+                }
+
                 if (targetId === 'view-history') {
                     this.renderHistory();
+                } else if (targetId === 'view-summary') {
+                    this.updateSummaryUI();
+                    this.renderTodayMeals();
                 }
             });
         });
     },
 
     setupDate() {
-        const options = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' };
+        const options = { weekday: 'short', month: 'short', day: 'numeric' };
         let dateStr = new Date().toLocaleDateString('lt-LT', options);
-        // Padaryti pirmą raidę didžiąją
         dateStr = dateStr.charAt(0).toUpperCase() + dateStr.slice(1);
-        document.getElementById('currentDate').innerText = dateStr;
+        const el = document.getElementById('currentDate');
+        if (el) el.innerText = dateStr;
     },
 
     // --- MODALŲ VALDYMAS ---
     showModal(modalId) {
-        document.getElementById(modalId).classList.add('active');
+        const m = document.getElementById(modalId);
+        if (m) m.classList.add('active');
     },
 
     closeModal(modalId) {
-        document.getElementById(modalId).classList.remove('active');
+        const m = document.getElementById(modalId);
+        if (m) m.classList.remove('active');
     },
 
-    closeMealModal() {
-        this.closeModal('addMealModal');
-        // Resetiname visą patiekalo formos būseną
-        this.editingMealId = null;
-        this.tempMeal = { ingredients: [], totalWeight: 0, totalKcal: 0, totalProtein: 0, totalFat: 0, totalCarbs: 0, totalFiber: 0 };
-        document.getElementById('mealName').value = '';
-        document.getElementById('mealTotalWeight').innerText = '0';
-        document.getElementById('mealTotalKcal').innerText = '0';
-        document.getElementById('saveMealBtn').innerText = 'Išsaugoti patiekalą';
-        document.getElementById('addMealModal').querySelector('h2').innerText = 'Kurti Patiekalą';
-        this.renderTempIngredients();
+    selectMealSlot(containerId, slot) {
+        this.activeMealSlot = slot;
+        const container = document.getElementById(containerId);
+        if (!container) return;
+        container.querySelectorAll('.meal-slot-pill').forEach(btn => {
+            btn.classList.toggle('active', btn.dataset.slot === slot);
+        });
+    },
+
+    getSelectedMealSlot(containerId) {
+        const container = document.getElementById(containerId);
+        if (!container) return this.activeMealSlot || this.getDefaultMealSlot();
+        const active = container.querySelector('.meal-slot-pill.active');
+        return active ? active.dataset.slot : this.getDefaultMealSlot();
+    },
+
+    clearSearch(inputId) {
+        const input = document.getElementById(inputId);
+        if (!input) return;
+        input.value = '';
+        input.dispatchEvent(new Event('input'));
+        input.focus();
     },
 
     // --- PROFILIS IR SKAIČIAVIMAI ---
     setupProfileForm() {
         const form = document.getElementById('profileForm');
+        if (!form) return;
 
-        // Funkcija, kuri paima duomenis ir perskaičiuoja
         const updateAndCalculate = () => {
             this.data.profile.gender = document.getElementById('gender').value;
             this.data.profile.age = parseFloat(document.getElementById('age').value) || 0;
@@ -291,11 +588,6 @@ const app = {
             this.data.profile.weight = parseFloat(document.getElementById('weight').value.replace(',', '.')) || 0;
             this.data.profile.activity = parseFloat(document.getElementById('activity').value) || 1.2;
             this.data.profile.goal = parseFloat(document.getElementById('goal').value) || 0;
-
-            const eatBackSel = document.getElementById('eatBackCalories');
-            if (eatBackSel) {
-                this.data.profile.eatBackCalories = eatBackSel.value === 'true';
-            }
 
             const avoidDairySel = document.getElementById('avoidDairyInEvening');
             if (avoidDairySel) {
@@ -315,40 +607,34 @@ const app = {
             this.calculateDailyNeeds();
         };
 
-        // Skaičiuojam realiu laiku, kai vartotojas kažką keičia (ne tik paspaudus mygtuką)
         form.addEventListener('input', updateAndCalculate);
         form.addEventListener('change', updateAndCalculate);
 
-        // Paspaudus saugoti mygtuką - tiesiog išsaugome į LocalStorage
         form.addEventListener('submit', (e) => {
             e.preventDefault();
             updateAndCalculate();
             this.saveData();
+            this.showToast('Profilio nustatymai išsaugoti!', 'success');
 
-            // Pasirenkame mygtuką, kad parodytume animaciją
             const btn = form.querySelector('button[type="submit"]');
             const originalText = btn.innerText;
             btn.innerText = 'Išsaugota! ✓';
             btn.style.backgroundColor = 'var(--success)';
-
             setTimeout(() => {
                 btn.innerText = originalText;
                 btn.style.backgroundColor = '';
-            }, 2000);
+            }, 1800);
         });
     },
 
     updateProfileUI() {
         const p = this.data.profile;
-        document.getElementById('gender').value = p.gender;
-        document.getElementById('age').value = p.age;
-        document.getElementById('height').value = p.height;
-        document.getElementById('weight').value = p.weight;
-        document.getElementById('activity').value = p.activity;
-        document.getElementById('goal').value = p.goal;
-        if (document.getElementById('eatBackCalories')) {
-            document.getElementById('eatBackCalories').value = p.eatBackCalories === false ? 'false' : 'true';
-        }
+        document.getElementById('gender').value = p.gender || 'male';
+        document.getElementById('age').value = p.age || '';
+        document.getElementById('height').value = p.height || '';
+        document.getElementById('weight').value = p.weight || '';
+        document.getElementById('activity').value = p.activity || '1.2';
+        document.getElementById('goal').value = p.goal !== undefined ? p.goal : 0;
         if (document.getElementById('avoidDairyInEvening')) {
             document.getElementById('avoidDairyInEvening').value = p.avoidDairyInEvening === true ? 'true' : 'false';
         }
@@ -361,106 +647,91 @@ const app = {
         const p = this.data.profile;
         if (!p.age || !p.height || !p.weight) return;
 
-        // Mifflin-St Jeor lygtis BMR (Basal Metabolic Rate)
         let bmr = (10 * p.weight) + (6.25 * p.height) - (5 * p.age);
-        if (p.gender === 'male') {
-            bmr += 5;
-        } else {
-            bmr -= 161;
-        }
+        bmr += (p.gender === 'male') ? 5 : -161;
 
-        // TDEE (Total Daily Energy Expenditure)
-        let tdee = bmr * p.activity;
+        const tdee = bmr * p.activity;
+        let targetKcal = Math.round(tdee + (p.goal || 0));
 
-        // Pridedame tikslą (deficiting/surplus)
-        let targetKcal = Math.round(tdee + p.goal);
-
-        // Saugiklis, kad nenukristų per žemai
         if (p.gender === 'male' && targetKcal < 1500) targetKcal = 1500;
         if (p.gender === 'female' && targetKcal < 1200) targetKcal = 1200;
 
-        // Makrokomponentai (Subalansuota, % nuo normos): 
-        // Baltymai: 30% (4 kcal/g)
-        // Riebalai: 30% (9 kcal/g)
-        // Angliavandeniai: 40% (4 kcal/g)
         const protein = Math.round((targetKcal * 0.30) / 4);
         const fat = Math.round((targetKcal * 0.30) / 9);
         const carbs = Math.round((targetKcal * 0.40) / 4);
-        const fiber = Math.round((targetKcal / 1000) * 14); // 14g skaidulų kiekvienam 1000 kcal
+        const fiber = Math.round((targetKcal / 1000) * 14);
 
         p.tdee = targetKcal;
         p.macros = { protein, fat, carbs, fiber };
 
-        document.getElementById('profileTDEE').innerText = p.tdee;
+        const profileTdeeEl = document.getElementById('profileTDEE');
+        if (profileTdeeEl) profileTdeeEl.innerText = p.tdee;
+
+        const profileMacrosEl = document.getElementById('profileMacrosSummary');
+        if (profileMacrosEl) {
+            profileMacrosEl.innerText = `Baltymai: ${protein}g · Riebalai: ${fat}g · Angliavandeniai: ${carbs}g · Skaidulos: ${fiber}g`;
+        }
+
         this.updateSummaryUI();
     },
 
     // --- SUVESTINĖS ATNAUJINIMAS ---
     updateSummaryUI() {
         const p = this.data.profile;
-        const c = this.data.consumedToday;
+        const dayRec = this.getActiveDayRecord(false) || {
+            totalKcal: 0, totalProtein: 0, totalFat: 0, totalCarbs: 0, totalFiber: 0
+        };
 
-        // Išsaugome tiesiai iš vartotojo įvestas treniruočių kcal
-        const burnedKcal = c.trainingKcal || 0;
+        const isToday = (this.selectedDate || this.data.consumedToday.date) === this.data.consumedToday.date;
+        const targetKcal = isToday ? (p.tdee || 0) : (dayRec.tdee || p.tdee || 0);
+        const maintenanceKcal = Math.max(0, targetKcal - (p.goal || 0));
 
-        const burnedKcalEl = document.getElementById('burnedKcal');
-        if (burnedKcalEl) burnedKcalEl.innerText = Math.round(burnedKcal);
+        const consumedKcal = dayRec.totalKcal || 0;
+        const remaining = targetKcal - consumedKcal;
 
-        const trainingInput = document.getElementById('todayTraining');
-        if (trainingInput && document.activeElement !== trainingInput) {
-            trainingInput.value = burnedKcal === 0 ? '' : burnedKcal;
-        }
+        const remEl = document.getElementById('caloriesRemaining');
+        const remLabelEl = document.getElementById('caloriesRemainingLabel');
 
-        // Dinaminė norma = bazinis tdee + ką sudegino - ką suvalgė 
-        // ARBA tik bazinis tdee - ką suvalgė (jei vartotojas nenori pridėti sudegintų kalorijų)
-        const eatBack = p.eatBackCalories !== false; // Default true if undefined
-        const dynamicTDEE = eatBack ? p.tdee + burnedKcal : p.tdee;
-
-        const remaining = dynamicTDEE - c.totalKcal;
-        document.getElementById('caloriesRemaining').innerText = Math.round(remaining >= 0 ? remaining : 0);
-
-        // Atnaujinam naujus teksto elementus suvestinėje
-        const consumedDisplay = document.getElementById('caloriesConsumed');
-        if (consumedDisplay) consumedDisplay.innerText = Math.round(c.totalKcal);
-
-        const burnedTotalDisplay = document.getElementById('caloriesBurnedTotal');
-        if (burnedTotalDisplay) burnedTotalDisplay.innerText = Math.round(burnedKcal);
-
-        const baseGoalDisplay = document.getElementById('summaryBaseGoal');
-        if (baseGoalDisplay) baseGoalDisplay.innerText = Math.round(p.tdee);
-
-        const maintGoalDisplay = document.getElementById('summaryMaintenanceGoal');
-        if (maintGoalDisplay) maintGoalDisplay.innerText = Math.round(p.tdee - (p.goal || 0));
-
-        const bonusWrapper = document.getElementById('summaryBonus');
-        const bonusValue = document.getElementById('summaryBonusValue');
-        if (bonusWrapper && bonusValue) {
-            if (eatBack && burnedKcal > 0) {
-                bonusWrapper.style.display = 'inline';
-                bonusValue.innerText = Math.round(burnedKcal);
+        if (remEl && remLabelEl) {
+            if (remaining >= 0) {
+                remEl.innerText = Math.round(remaining);
+                remEl.style.color = 'var(--text-main)';
+                remLabelEl.innerText = 'Liko kcal';
+                remLabelEl.style.color = 'var(--text-muted)';
             } else {
-                bonusWrapper.style.display = 'none';
+                remEl.innerText = `+${Math.round(Math.abs(remaining))}`;
+                remEl.style.color = 'var(--danger)';
+                remLabelEl.innerText = 'Viršyta kcal';
+                remLabelEl.style.color = 'var(--danger)';
             }
         }
 
-        // Atnaujinam tekstus
-        document.getElementById('proteinEaten').innerText = Math.round(c.totalProtein * 10) / 10;
-        document.getElementById('proteinGoal').innerText = p.macros.protein;
+        const consumedDisplay = document.getElementById('caloriesConsumed');
+        if (consumedDisplay) consumedDisplay.innerText = Math.round(consumedKcal);
 
-        document.getElementById('fatEaten').innerText = Math.round(c.totalFat * 10) / 10;
-        document.getElementById('fatGoal').innerText = p.macros.fat;
+        const baseGoalDisplay = document.getElementById('summaryBaseGoal');
+        if (baseGoalDisplay) baseGoalDisplay.innerText = Math.round(targetKcal);
 
-        document.getElementById('carbsEaten').innerText = Math.round(c.totalCarbs * 10) / 10;
-        document.getElementById('carbsGoal').innerText = p.macros.carbs;
+        const maintGoalDisplay = document.getElementById('summaryMaintenanceGoal');
+        if (maintGoalDisplay) maintGoalDisplay.innerText = Math.round(maintenanceKcal);
 
-        document.getElementById('fiberEaten').innerText = Math.round((c.totalFiber || 0) * 10) / 10;
+        // Makroelementai
+        document.getElementById('proteinEaten').innerText = Math.round((dayRec.totalProtein || 0) * 10) / 10;
+        document.getElementById('proteinGoal').innerText = p.macros.protein || 0;
+
+        document.getElementById('fatEaten').innerText = Math.round((dayRec.totalFat || 0) * 10) / 10;
+        document.getElementById('fatGoal').innerText = p.macros.fat || 0;
+
+        document.getElementById('carbsEaten').innerText = Math.round((dayRec.totalCarbs || 0) * 10) / 10;
+        document.getElementById('carbsGoal').innerText = p.macros.carbs || 0;
+
+        document.getElementById('fiberEaten').innerText = Math.round((dayRec.totalFiber || 0) * 10) / 10;
         document.getElementById('fiberGoal').innerText = p.macros.fiber || 0;
 
-        // Atnaujinam progress bar'us
-        const pPercent = p.macros.protein ? Math.min((c.totalProtein / p.macros.protein) * 100, 100) : 0;
-        const fPercent = p.macros.fat ? Math.min((c.totalFat / p.macros.fat) * 100, 100) : 0;
-        const cPercent = p.macros.carbs ? Math.min((c.totalCarbs / p.macros.carbs) * 100, 100) : 0;
-        const fibPercent = p.macros.fiber ? Math.min(((c.totalFiber || 0) / p.macros.fiber) * 100, 100) : 0;
+        const pPercent = p.macros.protein ? Math.min(((dayRec.totalProtein || 0) / p.macros.protein) * 100, 100) : 0;
+        const fPercent = p.macros.fat ? Math.min(((dayRec.totalFat || 0) / p.macros.fat) * 100, 100) : 0;
+        const cPercent = p.macros.carbs ? Math.min(((dayRec.totalCarbs || 0) / p.macros.carbs) * 100, 100) : 0;
+        const fibPercent = p.macros.fiber ? Math.min(((dayRec.totalFiber || 0) / p.macros.fiber) * 100, 100) : 0;
 
         document.querySelector('.protein-fill').style.width = `${pPercent}%`;
         document.querySelector('.fat-fill').style.width = `${fPercent}%`;
@@ -468,58 +739,76 @@ const app = {
         const fibFill = document.querySelector('.fiber-fill');
         if (fibFill) fibFill.style.width = `${fibPercent}%`;
 
-        // Progress circle (Circular progress)
         const circle = document.querySelector('.circular-progress');
-        const calPercent = dynamicTDEE ? Math.min((c.totalKcal / dynamicTDEE) * 100, 100) : 0;
-        circle.style.background = `conic-gradient(var(--primary) ${calPercent}%, rgba(255,255,255,0.05) 0%)`;
-
-        if (calPercent >= 100) {
-            circle.style.background = `conic-gradient(var(--danger) ${calPercent}%, rgba(255,255,255,0.05) 0%)`;
-        }
+        const calPercent = targetKcal ? Math.min((consumedKcal / targetKcal) * 100, 100) : 0;
+        const ringColor = remaining < 0 ? 'var(--danger)' : 'var(--primary)';
+        circle.style.background = `conic-gradient(${ringColor} ${calPercent}%, rgba(255,255,255,0.06) 0%)`;
     },
 
-    updateTrainingKcal() {
-        const input = document.getElementById('todayTraining');
-        if (!input) return;
-        const cal = parseInt(input.value) || 0;
-
-        this.data.consumedToday.trainingKcal = cal;
+    // --- PRODUKTŲ IR RECEPTŲ MĖGSTAMI / TRYNIMAS ---
+    toggleFavorite(type, id) {
+        const arr = type === 'food' ? this.data.foods : this.data.meals;
+        const item = arr.find(x => x.id === id);
+        if (!item) return;
+        item.isFavorite = !item.isFavorite;
         this.saveData();
-        this.updateSummaryUI();
+        if (type === 'food') {
+            this.renderFoodsList(document.getElementById('foodSearch')?.value || '');
+        } else {
+            this.renderMealsList(document.getElementById('mealSearch')?.value || '');
+        }
+        this.showToast(item.isFavorite ? `Pridėta prie mėgstamų ★` : `Pašalinta iš mėgstamų`, 'info');
     },
 
     deleteFood(id) {
         if (!confirm('Ar tikrai norite ištrinti šį produktą?')) return;
         this.data.foods = this.data.foods.filter(f => f.id !== id);
         this.saveData();
-        this.renderFoodsList();
-        this.updateIngredientSelect();
+        this.renderFoodsList(document.getElementById('foodSearch')?.value || '');
+        this.showToast('Produktas ištrintas.', 'info');
     },
 
     deleteMeal(id) {
         if (!confirm('Ar tikrai norite ištrinti šį patiekalą?')) return;
         this.data.meals = this.data.meals.filter(m => m.id !== id);
         this.saveData();
-        this.renderMealsList();
+        this.renderMealsList(document.getElementById('mealSearch')?.value || '');
+        this.showToast('Patiekalas ištrintas.', 'info');
     },
 
     deleteConsumedItem(id) {
-        if (!confirm('Ar tikrai norite pašalinti šį įrašą?')) return;
-        const item = this.data.consumedToday.items.find(i => i.id === id);
-        if (item) {
-            this.data.consumedToday.totalKcal -= item.kcal;
-            this.data.consumedToday.totalProtein -= item.protein;
-            this.data.consumedToday.totalFat -= item.fat;
-            this.data.consumedToday.totalCarbs -= item.carbs;
-            this.data.consumedToday.totalFiber -= (item.fiber || 0);
-            this.data.consumedToday.items = this.data.consumedToday.items.filter(i => i.id !== id);
-            this.saveData();
-            this.updateSummaryUI();
-            this.renderTodayMeals();
-        }
+        const dayRec = this.getActiveDayRecord(false);
+        if (!dayRec || !dayRec.items) return;
+        const item = dayRec.items.find(i => i.id === id);
+        if (!item) return;
+
+        if (!confirm(`Pašalinti „${item.name}“?`)) return;
+
+        dayRec.items = dayRec.items.filter(i => i.id !== id);
+        this.recalculateDayTotals(dayRec);
+        this.saveData();
+        this.updateSummaryUI();
+        this.renderTodayMeals();
+        this.showToast(`Pašalinta: ${item.name}`, 'info');
     },
 
     // --- PRODUKTŲ VALDYMAS ---
+    setFoodFilter(filter) {
+        this.foodFilter = filter;
+        document.querySelectorAll('#foodFilterChips .filter-chip').forEach(btn => {
+            btn.classList.toggle('active', btn.dataset.filter === filter);
+        });
+        this.renderFoodsList(document.getElementById('foodSearch')?.value || '');
+    },
+
+    setMealFilter(filter) {
+        this.mealFilter = filter;
+        document.querySelectorAll('#mealFilterChips .filter-chip').forEach(btn => {
+            btn.classList.toggle('active', btn.dataset.filter === filter);
+        });
+        this.renderMealsList(document.getElementById('mealSearch')?.value || '');
+    },
+
     setupAddFoodForm() {
         this.editingFoodId = null;
         const form = document.getElementById('addProductForm');
@@ -527,43 +816,49 @@ const app = {
             e.preventDefault();
             const unit = document.getElementById('newFoodUnit')?.value || 'g';
             const foodData = {
-                name: document.getElementById('newFoodName').value,
+                name: document.getElementById('newFoodName').value.trim(),
                 unit: unit,
                 weightPerUnit: unit === 'vnt' ? (parseFloat(document.getElementById('newFoodWeightPerUnit').value.replace(',', '.')) || 0) : 0,
-                kcal: parseFloat(document.getElementById('newFoodKcal').value.replace(',', '.')),
-                protein: parseFloat(document.getElementById('newFoodProtein').value.replace(',', '.')),
-                fat: parseFloat(document.getElementById('newFoodFat').value.replace(',', '.')),
-                carbs: parseFloat(document.getElementById('newFoodCarbs').value.replace(',', '.')),
+                kcal: parseFloat(document.getElementById('newFoodKcal').value.replace(',', '.')) || 0,
+                protein: parseFloat(document.getElementById('newFoodProtein').value.replace(',', '.')) || 0,
+                fat: parseFloat(document.getElementById('newFoodFat').value.replace(',', '.')) || 0,
+                carbs: parseFloat(document.getElementById('newFoodCarbs').value.replace(',', '.')) || 0,
                 fiber: parseFloat(document.getElementById('newFoodFiber').value.replace(',', '.')) || 0
             };
 
             if (this.editingFoodId !== null) {
                 const idx = this.data.foods.findIndex(f => f.id === this.editingFoodId);
                 if (idx !== -1) {
-                    this.data.foods[idx] = { id: this.editingFoodId, ...foodData };
+                    this.data.foods[idx] = { ...this.data.foods[idx], ...foodData };
                 }
                 this.editingFoodId = null;
+                this.showToast(`Atnaujinta: ${foodData.name}`);
             } else {
                 const newFood = {
                     id: Date.now() + Math.floor(Math.random() * 10000),
-                    ...foodData
+                    ...foodData,
+                    isFavorite: false,
+                    useCount: 0,
+                    lastUsed: 0,
+                    lastAmount: null,
+                    lastUnit: null
                 };
                 this.data.foods.push(newFood);
+                this.showToast(`Išsaugota: ${foodData.name}`);
             }
 
             this.saveData();
-            this.renderFoodsList();
-            // Atnaujinti produktų iškrentantį sąrašą
-            this.updateIngredientSelect();
+            this.renderFoodsList(document.getElementById('foodSearch')?.value || '');
             this.closeModal('addProductModal');
             form.reset();
-            // Slėpti weightPerUnit lauką po reset
             const wpuGroup = document.getElementById('weightPerUnitGroup');
             if (wpuGroup) wpuGroup.style.display = 'none';
         });
 
-        // Search functionality
-        document.getElementById('foodSearch').addEventListener('input', (e) => {
+        const foodSearch = document.getElementById('foodSearch');
+        const clearBtn = document.getElementById('clearFoodSearchBtn');
+        foodSearch.addEventListener('input', (e) => {
+            if (clearBtn) clearBtn.classList.toggle('hidden', !e.target.value);
             this.renderFoodsList(e.target.value);
         });
     },
@@ -608,41 +903,78 @@ const app = {
         if (group) group.style.display = (unit === 'vnt') ? 'block' : 'none';
     },
 
+    sortKitchenItems(items, sortMode) {
+        return [...items].sort((a, b) => {
+            if (sortMode === 'usage') {
+                const useDiff = (b.useCount || 0) - (a.useCount || 0);
+                if (useDiff !== 0) return useDiff;
+                const favDiff = (b.isFavorite ? 1 : 0) - (a.isFavorite ? 1 : 0);
+                if (favDiff !== 0) return favDiff;
+                return a.name.localeCompare(b.name, 'lt');
+            }
+            if (sortMode === 'recent') {
+                return (b.id || 0) - (a.id || 0);
+            }
+            // alpha (mėgstami vis tiek šiek tiek prioritetizuoti? Ne, A-Ž tikra abėcėlė)
+            return a.name.localeCompare(b.name, 'lt');
+        });
+    },
+
     renderFoodsList(filterText = '') {
         const list = document.getElementById('foodsList');
+        const badge = document.getElementById('foodsCountBadge');
+        if (badge) badge.innerText = this.data.foods.length;
+        if (!list) return;
         list.innerHTML = '';
 
-        const filtered = this.data.foods.filter(f =>
-            f.name.toLowerCase().includes(filterText.toLowerCase())
-        ).sort((a, b) => a.name.localeCompare(b.name, 'lt'));
+        const q = filterText.toLowerCase().trim();
+        let filtered = this.data.foods.filter(f => f.name.toLowerCase().includes(q));
+
+        if (this.foodFilter === 'favorites') {
+            filtered = filtered.filter(f => f.isFavorite);
+        } else if (this.foodFilter === 'frequent') {
+            filtered = filtered.filter(f => (f.useCount || 0) > 0);
+        }
+
+        const sortMode = document.getElementById('foodSort')?.value || 'usage';
+        filtered = this.sortKitchenItems(filtered, sortMode);
 
         if (filtered.length === 0) {
-            list.innerHTML = '<li class="empty-state">Produktų nerasta.</li>';
+            let emptyMsg = 'Produktų nerasta.';
+            if (this.foodFilter === 'favorites' && !q) emptyMsg = 'Pažymėkite produktus žvaigždute ★, kad jie atsirastų čia.';
+            if (this.foodFilter === 'frequent' && !q) emptyMsg = 'Dažniausiai valgomi produktai atsiras čia automatiškai.';
+            list.innerHTML = `<li class="empty-state">${emptyMsg}</li>`;
             return;
         }
 
         filtered.forEach(food => {
             const li = document.createElement('li');
-            li.className = 'glass-card mt-10';
-            li.style.display = 'flex';
-            li.style.justifyContent = 'space-between';
-            li.style.alignItems = 'center';
+            li.className = 'glass-card kitchen-item-card';
+            const unitLabel = food.unit === 'vnt' ? '1 vnt' : `100${food.unit || 'g'}`;
+            const usageHtml = food.useCount > 0 ? `<span class="usage-pill">${food.useCount}×</span>` : '';
+
             li.innerHTML = `
-                <div>
-                    <strong>${food.name}</strong>
-                    <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">
-                        ${food.unit === 'vnt' ? `1 vnt` : `100${food.unit || 'g'}`}: ${food.kcal} kcal | B: ${food.protein}g | R: ${food.fat}g | A: ${food.carbs}g | S: ${food.fiber || 0}g
+                <button class="icon-btn star-btn ${food.isFavorite ? 'is-fav' : ''}" onclick="app.toggleFavorite('food', ${food.id})" title="Mėgstamas">
+                    <span class="material-icons-round">${food.isFavorite ? 'star' : 'star_border'}</span>
+                </button>
+                <div class="kitchen-item-info">
+                    <div class="kitchen-item-title-row">
+                        <span class="kitchen-item-title">${this.escapeHtml(food.name)}</span>
+                        ${usageHtml}
+                    </div>
+                    <div class="kitchen-item-sub">
+                        ${unitLabel}: <strong style="color: var(--text-main);">${Math.round(food.kcal)} kcal</strong> · B:${food.protein} R:${food.fat} A:${food.carbs} S:${food.fiber || 0}
                     </div>
                 </div>
-                <div style="display: flex; gap: 5px;">
+                <div class="kitchen-item-actions">
                     <button class="icon-btn" onclick="app.editFood(${food.id})" title="Redaguoti">
-                        <span class="material-icons-round" style="color: var(--primary)">edit</span>
+                        <span class="material-icons-round" style="color: var(--primary); font-size: 20px;">edit</span>
                     </button>
                     <button class="icon-btn" onclick="app.deleteFood(${food.id})" title="Ištrinti">
-                        <span class="material-icons-round" style="color: var(--danger)">delete</span>
+                        <span class="material-icons-round" style="color: var(--danger); font-size: 20px;">delete</span>
                     </button>
                     <button class="icon-btn" onclick="app.openConsumeModal(${food.id}, 'food')" title="Valgyti">
-                        <span class="material-icons-round" style="color: var(--success)">add_circle</span>
+                        <span class="material-icons-round" style="color: var(--success); font-size: 24px;">add_circle</span>
                     </button>
                 </div>
             `;
@@ -650,15 +982,99 @@ const app = {
         });
     },
 
-    // --- PATIEKALŲ KŪRIMAS ---
-    setupMealForm() {
-        this.updateIngredientSelect();
-        this.editingMealId = null; // null = naujas, number = redaguojamas
+    // --- PATIEKALŲ (RECEPTŲ) KŪRIMAS ---
+    openAddMealModal() {
+        this.editingMealId = null;
+        this.tempMeal = { ingredients: [], totalWeight: 0, totalKcal: 0, totalProtein: 0, totalFat: 0, totalCarbs: 0, totalFiber: 0 };
+        document.getElementById('mealName').value = '';
+        document.getElementById('mealServings').value = '1';
+        document.getElementById('ingredientInput').value = '';
+        document.getElementById('ingredientWeight').value = '';
+        this.selectedIngredientFoodId = null;
+        document.getElementById('addMealModal').querySelector('h2').innerText = 'Kurti Patiekalą';
+        document.getElementById('saveMealBtn').innerText = 'Išsaugoti patiekalą';
+        this.renderTempIngredients();
+        this.calculateTempMeal();
+        this.showModal('addMealModal');
+    },
 
-        // Paieškos funkcionalumas patiekalams
+    closeMealModal() {
+        this.closeModal('addMealModal');
+        this.editingMealId = null;
+        this.selectedIngredientFoodId = null;
+        this.tempMeal = { ingredients: [], totalWeight: 0, totalKcal: 0, totalProtein: 0, totalFat: 0, totalCarbs: 0, totalFiber: 0 };
+        document.getElementById('mealName').value = '';
+        document.getElementById('mealServings').value = '1';
+        document.getElementById('ingredientDropdown')?.classList.add('hidden');
+        this.renderTempIngredients();
+        this.calculateTempMeal();
+    },
+
+    setupIngredientAutocomplete() {
+        const input = document.getElementById('ingredientInput');
+        const dropdown = document.getElementById('ingredientDropdown');
+        if (!input || !dropdown) return;
+
+        const renderDropdown = () => {
+            const q = input.value.trim().toLowerCase();
+            const matches = this.sortKitchenItems(
+                this.data.foods.filter(f => f.name.toLowerCase().includes(q)),
+                'usage'
+            ).slice(0, 12);
+
+            if (matches.length === 0) {
+                dropdown.innerHTML = '<div class="autocomplete-item" style="color:var(--text-muted); cursor:default;">Produktų nerasta</div>';
+            } else {
+                dropdown.innerHTML = matches.map(f => {
+                    const unitLbl = f.unit === 'vnt' ? '1 vnt' : `100${f.unit || 'g'}`;
+                    return `
+                        <div class="autocomplete-item" data-food-id="${f.id}">
+                            <span>${f.isFavorite ? '★ ' : ''}${this.escapeHtml(f.name)}</span>
+                            <span style="color:var(--text-muted); font-size:11px;">${Math.round(f.kcal)} kcal / ${unitLbl}</span>
+                        </div>
+                    `;
+                }).join('');
+
+                dropdown.querySelectorAll('.autocomplete-item[data-food-id]').forEach(el => {
+                    el.addEventListener('mousedown', (e) => {
+                        e.preventDefault();
+                        const fid = parseInt(el.dataset.foodId, 10);
+                        const food = this.data.foods.find(f => f.id === fid);
+                        if (!food) return;
+                        this.selectedIngredientFoodId = food.id;
+                        input.value = food.name;
+                        dropdown.classList.add('hidden');
+
+                        const unitSel = document.getElementById('ingredientUnit');
+                        if (unitSel) {
+                            unitSel.value = food.unit === 'vnt' ? 'vnt' : '1';
+                        }
+                        const weightInput = document.getElementById('ingredientWeight');
+                        if (weightInput) weightInput.focus();
+                    });
+                });
+            }
+            dropdown.classList.remove('hidden');
+        };
+
+        input.addEventListener('focus', renderDropdown);
+        input.addEventListener('input', () => {
+            this.selectedIngredientFoodId = null;
+            renderDropdown();
+        });
+        input.addEventListener('blur', () => {
+            setTimeout(() => dropdown.classList.add('hidden'), 150);
+        });
+    },
+
+    setupMealForm() {
+        this.editingMealId = null;
+
         const mealSearchInput = document.getElementById('mealSearch');
+        const clearBtn = document.getElementById('clearMealSearchBtn');
         if (mealSearchInput) {
             mealSearchInput.addEventListener('input', (e) => {
+                if (clearBtn) clearBtn.classList.toggle('hidden', !e.target.value);
                 this.renderMealsList(e.target.value);
             });
         }
@@ -666,64 +1082,56 @@ const app = {
         const form = document.getElementById('addMealForm');
         form.addEventListener('submit', (e) => {
             e.preventDefault();
-            if (this.tempMeal.ingredients.length === 0) return alert('Pridėkite bent vieną ingredientą!');
+            if (this.tempMeal.ingredients.length === 0) return this.showToast('Pridėkite bent vieną ingredientą!', 'error');
+
+            const servings = Math.max(0.5, parseFloat((document.getElementById('mealServings')?.value || '1').replace(',', '.')) || 1);
+            const mealName = document.getElementById('mealName').value.trim();
 
             if (this.editingMealId !== null) {
-                // Redagavimo režimas - randame ir pakeičiame esamą patiekalą
                 const idx = this.data.meals.findIndex(m => m.id === this.editingMealId);
                 if (idx !== -1) {
                     this.data.meals[idx] = {
-                        id: this.editingMealId,
-                        name: document.getElementById('mealName').value,
+                        ...this.data.meals[idx],
+                        name: mealName,
+                        servings: servings,
                         ingredients: [...this.tempMeal.ingredients],
                         totalWeight: this.tempMeal.totalWeight,
                         kcal: this.tempMeal.totalKcal,
                         protein: this.tempMeal.totalProtein,
                         fat: this.tempMeal.totalFat,
                         carbs: this.tempMeal.totalCarbs,
-                        fiber: this.tempMeal.totalFiber
+                        fiber: this.tempMeal.totalFiber,
+                        totalFiber: this.tempMeal.totalFiber
                     };
                 }
                 this.editingMealId = null;
+                this.showToast(`Patiekalas atnaujintas: ${mealName}`);
             } else {
-                // Naujas patiekalas
                 const newMeal = {
                     id: Date.now() + Math.floor(Math.random() * 10000),
-                    name: document.getElementById('mealName').value,
+                    name: mealName,
+                    servings: servings,
                     ingredients: [...this.tempMeal.ingredients],
                     totalWeight: this.tempMeal.totalWeight,
                     kcal: this.tempMeal.totalKcal,
                     protein: this.tempMeal.totalProtein,
                     fat: this.tempMeal.totalFat,
                     carbs: this.tempMeal.totalCarbs,
-                    fiber: this.tempMeal.totalFiber
+                    fiber: this.tempMeal.totalFiber,
+                    totalFiber: this.tempMeal.totalFiber,
+                    isFavorite: false,
+                    useCount: 0,
+                    lastUsed: 0,
+                    lastAmount: null,
+                    lastUnit: null
                 };
                 this.data.meals.push(newMeal);
+                this.showToast(`Patiekalas sukurtas: ${mealName}`);
             }
 
             this.saveData();
-            this.renderMealsList();
-            this.closeModal('addMealModal');
-            document.getElementById('addMealModal').querySelector('h2').innerText = 'Kurti Patiekalą';
-            document.getElementById('saveMealBtn').innerText = 'Išsaugoti patiekalą';
-
-            // Atstatom laikinąjį
-            this.tempMeal = { ingredients: [], totalWeight: 0, totalKcal: 0, totalProtein: 0, totalFat: 0, totalCarbs: 0, totalFiber: 0 };
-            document.getElementById('mealName').value = '';
-            this.renderTempIngredients();
-        });
-    },
-
-    updateIngredientSelect() {
-        const datalist = document.getElementById('ingredientOptions');
-        if (!datalist) return;
-        datalist.innerHTML = '';
-        // Surūšiuojam abėcėlės tvarka
-        const sortedFoods = [...this.data.foods].sort((a, b) => a.name.localeCompare(b.name));
-        sortedFoods.forEach(food => {
-            const option = document.createElement('option');
-            option.value = food.name;
-            datalist.appendChild(option);
+            this.renderMealsList(document.getElementById('mealSearch')?.value || '');
+            this.closeMealModal();
         });
     },
 
@@ -732,8 +1140,6 @@ const app = {
         if (!meal) return;
 
         this.editingMealId = id;
-
-        // Užpildome laikinus duomenis esamo patiekalo reikšmėmis
         this.tempMeal = {
             ingredients: [...meal.ingredients],
             totalWeight: meal.totalWeight,
@@ -744,22 +1150,13 @@ const app = {
             totalFiber: meal.fiber || meal.totalFiber || 0
         };
 
-        // Atnaujinami sumų rodiniai
-        document.getElementById('mealTotalWeight').innerText = Math.round(meal.totalWeight);
-        document.getElementById('mealTotalKcal').innerText = Math.round(meal.kcal);
-
-        // Užpildome patiekalo pavadinimą
         document.getElementById('mealName').value = meal.name;
-
-        // Pakeičiame modalinio lango antraštę ir mygtuko tekstą
+        document.getElementById('mealServings').value = meal.servings || 1;
         document.getElementById('addMealModal').querySelector('h2').innerText = 'Redaguoti Patiekalą';
         document.getElementById('saveMealBtn').innerText = 'Išsaugoti pakeitimus';
 
-        // Atvaizduojam ingredientus
         this.renderTempIngredients();
         this.calculateTempMeal();
-
-        // Atidarom modalą
         this.showModal('addMealModal');
     },
 
@@ -768,42 +1165,48 @@ const app = {
         const weightInput = document.getElementById('ingredientWeight');
         const unitSelect = document.getElementById('ingredientUnit');
 
-        const amount = parseFloat(weightInput.value.replace(',', '.'));
-        const unitValue = unitSelect.value; // gali būti "vnt" arba skaičius
+        const amount = parseFloat((weightInput.value || '').replace(',', '.'));
+        const unitValue = unitSelect.value;
         const isVnt = unitValue === 'vnt';
 
         if (!inputStr || !amount || amount <= 0) {
-            return alert('Pasirinkite produktą ir įveskite kiekį!');
+            return this.showToast('Pasirinkite produktą ir įveskite kiekį!', 'error');
         }
 
-        const food = this.data.foods.find(f => f.name === inputStr);
-        if (!food) return alert('Toks produktas nerastas. Pasirinkite iš sąrašo!');
+        let food = this.selectedIngredientFoodId
+            ? this.data.foods.find(f => f.id === this.selectedIngredientFoodId)
+            : null;
+        if (!food) {
+            food = this.data.foods.find(f => f.name.toLowerCase() === inputStr.toLowerCase());
+        }
+        if (!food) return this.showToast('Pasirinkite produktą iš sąrašo!', 'error');
 
         if (!isVnt) {
             const unitMultiplierNum = parseFloat(unitValue) || 1;
             const weightInGrams = amount * unitMultiplierNum;
-            const ratio = weightInGrams / 100;
+            let ratio = weightInGrams / 100;
+            if (food.unit === 'vnt' && food.weightPerUnit > 0) {
+                ratio = weightInGrams / food.weightPerUnit;
+            }
             const displayAmountStr = `${amount} ${unitSelect.options[unitSelect.selectedIndex].text}`;
 
-            const ingItem = {
+            this.tempMeal.ingredients.push({
                 id: Date.now() + Math.floor(Math.random() * 10000),
                 foodId: food.id,
                 name: food.name,
                 weight: weightInGrams,
                 displayAmount: displayAmountStr,
-                kcal: (food.kcal * ratio),
-                protein: (food.protein * ratio),
-                fat: (food.fat * ratio),
-                carbs: (food.carbs * ratio),
-                fiber: ((food.fiber || 0) * ratio)
-            };
-            this.tempMeal.ingredients.push(ingItem);
+                kcal: food.kcal * ratio,
+                protein: food.protein * ratio,
+                fat: food.fat * ratio,
+                carbs: food.carbs * ratio,
+                fiber: (food.fiber || 0) * ratio
+            });
         } else {
-            // vnt produktas: kalorijos = kcal_per_unit × kiekis
             const weightInGrams = amount * (food.weightPerUnit || 0);
             const displayAmountStr = `${amount} vnt`;
 
-            const ingItem = {
+            this.tempMeal.ingredients.push({
                 id: Date.now() + Math.floor(Math.random() * 10000),
                 foodId: food.id,
                 name: food.name,
@@ -814,15 +1217,14 @@ const app = {
                 fat: food.fat * amount,
                 carbs: food.carbs * amount,
                 fiber: (food.fiber || 0) * amount
-            };
-            this.tempMeal.ingredients.push(ingItem);
+            });
         }
+
         this.calculateTempMeal();
         this.renderTempIngredients();
-
-        // Išvalom formą
         document.getElementById('ingredientInput').value = '';
         weightInput.value = '';
+        this.selectedIngredientFoodId = null;
     },
 
     removeTempIngredient(id) {
@@ -835,11 +1237,11 @@ const app = {
         let weight = 0, kcal = 0, protein = 0, fat = 0, carbs = 0, fiber = 0;
 
         this.tempMeal.ingredients.forEach(i => {
-            weight += i.weight;
-            kcal += i.kcal;
-            protein += i.protein;
-            fat += i.fat;
-            carbs += i.carbs;
+            weight += (i.weight || 0);
+            kcal += (i.kcal || 0);
+            protein += (i.protein || 0);
+            fat += (i.fat || 0);
+            carbs += (i.carbs || 0);
             fiber += (i.fiber || 0);
         });
 
@@ -850,15 +1252,20 @@ const app = {
         this.tempMeal.totalCarbs = carbs;
         this.tempMeal.totalFiber = fiber;
 
+        const servings = Math.max(0.5, parseFloat((document.getElementById('mealServings')?.value || '1').replace(',', '.')) || 1);
+
         document.getElementById('mealTotalWeight').innerText = Math.round(weight);
         document.getElementById('mealTotalKcal').innerText = Math.round(kcal);
+        const perServingEl = document.getElementById('mealPerServingKcal');
+        if (perServingEl) perServingEl.innerText = Math.round(kcal / servings);
 
         const btn = document.getElementById('saveMealBtn');
-        btn.disabled = this.tempMeal.ingredients.length === 0;
+        if (btn) btn.disabled = this.tempMeal.ingredients.length === 0;
     },
 
     renderTempIngredients() {
         const list = document.getElementById('mealIngredientsList');
+        if (!list) return;
         list.innerHTML = '';
 
         if (this.tempMeal.ingredients.length === 0) {
@@ -872,12 +1279,12 @@ const app = {
             li.style.justifyContent = 'space-between';
             li.style.alignItems = 'center';
             li.style.borderBottom = '1px solid var(--glass-border)';
-            li.style.padding = '5px 0';
-            li.style.fontSize = '14px';
+            li.style.padding = '6px 0';
+            li.style.fontSize = '13px';
 
             li.innerHTML = `
-                <div>${i.name} (${i.displayAmount || Math.round(i.weight) + 'g'})</div>
-                <div style="display: flex; align-items: center; gap: 10px;">
+                <div>${this.escapeHtml(i.name)} <span style="color:var(--text-muted)">(${this.escapeHtml(i.displayAmount || Math.round(i.weight) + 'g')})</span></div>
+                <div style="display: flex; align-items: center; gap: 8px;">
                     <span style="color: var(--text-muted); font-size: 12px;">${Math.round(i.kcal)} kcal</span>
                     <button type="button" class="icon-btn" style="padding: 2px; color: var(--danger)" onclick="app.removeTempIngredient(${i.id})">
                         <span class="material-icons-round" style="font-size: 18px;">delete</span>
@@ -890,257 +1297,67 @@ const app = {
 
     renderMealsList(filterText = '') {
         const list = document.getElementById('mealsList');
+        const badge = document.getElementById('mealsCountBadge');
+        if (badge) badge.innerText = this.data.meals.length;
+        if (!list) return;
         list.innerHTML = '';
 
-        const filtered = this.data.meals.filter(m =>
-            m.name.toLowerCase().includes(filterText.toLowerCase())
-        ).sort((a, b) => a.name.localeCompare(b.name, 'lt'));
+        const q = filterText.toLowerCase().trim();
+        let filtered = this.data.meals.filter(m => m.name.toLowerCase().includes(q));
+
+        if (this.mealFilter === 'favorites') {
+            filtered = filtered.filter(m => m.isFavorite);
+        } else if (this.mealFilter === 'frequent') {
+            filtered = filtered.filter(m => (m.useCount || 0) > 0);
+        }
+
+        const sortMode = document.getElementById('mealSort')?.value || 'usage';
+        filtered = this.sortKitchenItems(filtered, sortMode);
 
         if (filtered.length === 0) {
-            list.innerHTML = `<li class="empty-state">${filterText ? 'Patiekalų nerasta.' : 'Jūs dar nesukūrėte jokių patiekalų.'}</li>`;
+            let emptyMsg = filterText ? 'Receptų nerasta.' : 'Dar nesukūrėte jokių patiekalų.';
+            if (this.mealFilter === 'favorites' && !q) emptyMsg = 'Pažymėkite receptus žvaigždute ★, kad jie būtų čia.';
+            if (this.mealFilter === 'frequent' && !q) emptyMsg = 'Dažniausiai valgomi receptai atsiras čia automatiškai.';
+            list.innerHTML = `<li class="empty-state">${emptyMsg}</li>`;
             return;
         }
 
         filtered.forEach(meal => {
             const li = document.createElement('li');
-            li.className = 'glass-card mt-10';
-            li.style.display = 'flex';
-            li.style.justifyContent = 'space-between';
-            li.style.alignItems = 'center';
+            li.className = 'glass-card kitchen-item-card';
 
-            // Kiek 100g gaunasi kalorijų ir makroelementų?
-            const kcalPer100 = meal.totalWeight > 0 ? (meal.kcal / meal.totalWeight) * 100 : 0;
-            const protPer100 = meal.totalWeight > 0 ? ((meal.protein || meal.totalProtein || 0) / meal.totalWeight) * 100 : 0;
-            const fatPer100 = meal.totalWeight > 0 ? ((meal.fat || meal.totalFat || 0) / meal.totalWeight) * 100 : 0;
-            const carbPer100 = meal.totalWeight > 0 ? ((meal.carbs || meal.totalCarbs || 0) / meal.totalWeight) * 100 : 0;
-            const fiberPer100 = meal.totalWeight > 0 ? ((meal.fiber || meal.totalFiber || 0) / meal.totalWeight) * 100 : 0;
+            const servings = meal.servings && meal.servings > 0 ? meal.servings : 1;
+            const kcalPerServing = Math.round(meal.kcal / servings);
+            const protPerServing = ((meal.protein || 0) / servings).toFixed(1);
+            const fatPerServing = ((meal.fat || 0) / servings).toFixed(1);
+            const carbPerServing = ((meal.carbs || 0) / servings).toFixed(1);
+            const fiberPerServing = ((meal.fiber || meal.totalFiber || 0) / servings).toFixed(1);
+            const kcalPer100 = meal.totalWeight > 0 ? Math.round((meal.kcal / meal.totalWeight) * 100) : 0;
+            const usageHtml = meal.useCount > 0 ? `<span class="usage-pill">${meal.useCount}×</span>` : '';
 
             li.innerHTML = `
-                <div>
-                    <strong>${meal.name}</strong>
-                    <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">
-                        Visas svoris: ${Math.round(meal.totalWeight)}g | Viso: ${Math.round(meal.kcal)} kcal<br>
-                        <em>100g: ~${Math.round(kcalPer100)} kcal | B: ${protPer100.toFixed(1)}g | R: ${fatPer100.toFixed(1)}g | A: ${carbPer100.toFixed(1)}g | S: ${fiberPer100.toFixed(1)}g</em>
+                <button class="icon-btn star-btn ${meal.isFavorite ? 'is-fav' : ''}" onclick="app.toggleFavorite('meal', ${meal.id})" title="Mėgstamas">
+                    <span class="material-icons-round">${meal.isFavorite ? 'star' : 'star_border'}</span>
+                </button>
+                <div class="kitchen-item-info">
+                    <div class="kitchen-item-title-row">
+                        <span class="kitchen-item-title">${this.escapeHtml(meal.name)}</span>
+                        ${usageHtml}
+                    </div>
+                    <div class="kitchen-item-sub">
+                        1 porc. (${servings} iš viso): <strong style="color: var(--text-main);">${kcalPerServing} kcal</strong> · B:${protPerServing} R:${fatPerServing} A:${carbPerServing} S:${fiberPerServing}
+                        ${meal.totalWeight > 0 ? `<br>100g: ~${kcalPer100} kcal · Puodas: ${Math.round(meal.totalWeight)}g` : ''}
                     </div>
                 </div>
-                <div style="display: flex; gap: 5px;">
+                <div class="kitchen-item-actions">
                     <button class="icon-btn" onclick="app.editMeal(${meal.id})" title="Redaguoti">
-                        <span class="material-icons-round" style="color: var(--primary)">edit</span>
+                        <span class="material-icons-round" style="color: var(--primary); font-size: 20px;">edit</span>
                     </button>
                     <button class="icon-btn" onclick="app.deleteMeal(${meal.id})" title="Ištrinti">
-                        <span class="material-icons-round" style="color: var(--danger)">delete</span>
+                        <span class="material-icons-round" style="color: var(--danger); font-size: 20px;">delete</span>
                     </button>
                     <button class="icon-btn" onclick="app.openConsumeModal(${meal.id}, 'meal')" title="Valgyti">
-                        <span class="material-icons-round" style="color: var(--success)">add_circle</span>
-                    </button>
-                </div>
-`;
-            list.appendChild(li);
-        });
-    },
-
-    // --- MAISTO SUVARTOJIMAS (FIKSAVIMAS) ---
-    openConsumeModal(id, type) {
-        let item = null;
-        let kcalRatio = 0; // Kiek kalorijų viename grame
-        let isVnt = false;
-
-        if (type === 'food') {
-            item = this.data.foods.find(f => f.id === id);
-            if (item) {
-                if (item.unit === 'vnt') {
-                    isVnt = true;
-                    kcalRatio = item.kcal;
-                } else {
-                    kcalRatio = item.kcal / 100;
-                }
-            }
-        } else {
-            item = this.data.meals.find(m => m.id === id);
-            if (item) kcalRatio = item.kcal / item.totalWeight;
-        }
-
-        if (!item) return;
-
-        document.getElementById('consumeModalTitle').innerText = item.name;
-        document.getElementById('consumeItemId').value = id;
-        document.getElementById('consumeItemType').value = type;
-
-        const weightInput = document.getElementById('consumeWeight');
-        const unitSelect = document.getElementById('consumeUnit');
-
-        // Padarome 'vnt' parinktį matoma/nematoma priklausomai nuo to ar tai food'as su unit='vnt' (leidžiame patiekalams rodyti tik gramus/porcijas ir pan)
-        const vntOption = unitSelect.querySelector('option[value="vnt"]');
-        if (vntOption) {
-            vntOption.style.display = isVnt ? 'block' : 'none';
-        }
-
-        weightInput.value = '';
-        unitSelect.value = isVnt ? 'vnt' : '1';
-        const calcSpan = document.getElementById('consumeCalcKcal');
-        calcSpan.innerText = '0';
-
-        // Dinaminis skaičiavimas rašant
-        const calculateLive = () => {
-            const amount = parseFloat(weightInput.value.replace(',', '.')) || 0;
-            const unitVal = unitSelect.value;
-            let finalKcal = 0;
-
-            if (unitVal === 'vnt') {
-                finalKcal = amount * item.kcal;
-            } else {
-                const multiplier = parseFloat(unitVal) || 1;
-                const finalGrams = amount * multiplier;
-
-                if (type === 'food' && item.unit === 'vnt') {
-                    const wpu = item.weightPerUnit || 1;
-                    const ratio = finalGrams / wpu;
-                    finalKcal = ratio * item.kcal;
-                } else {
-                    finalKcal = finalGrams * kcalRatio;
-                }
-            }
-            calcSpan.innerText = Math.round(finalKcal);
-        };
-
-        weightInput.oninput = calculateLive;
-        unitSelect.onchange = calculateLive;
-
-        this.showModal('consumeModal');
-        setTimeout(() => weightInput.focus(), 100);
-    },
-
-    setupConsumeForm() {
-        const form = document.getElementById('consumeForm');
-        form.addEventListener('submit', (e) => {
-            e.preventDefault();
-
-            const id = parseInt(document.getElementById('consumeItemId').value);
-            const type = document.getElementById('consumeItemType').value;
-            const amount = parseFloat(document.getElementById('consumeWeight').value.replace(',', '.'));
-            const unitSelect = document.getElementById('consumeUnit');
-            const unitVal = unitSelect.value;
-            const isVnt = unitVal === 'vnt';
-            const multiplier = parseFloat(unitVal) || 1;
-
-            if (!amount || amount <= 0) return;
-
-            // Racionalus sprendimas: Paimame product's original info and apply ratios properly
-            let sourceItem = null;
-            let consumed = {
-                id: Date.now(),
-                timestamp: new Date().toLocaleTimeString('lt-LT', { hour: '2-digit', minute: '2-digit' })
-            };
-            let ratio = 0;
-            let weightInGrams = 0;
-
-            if (type === 'food') {
-                sourceItem = this.data.foods.find(f => f.id === id);
-                if (sourceItem) {
-                    if (isVnt) {
-                        ratio = amount;
-                        weightInGrams = amount * (sourceItem.weightPerUnit || 0); // Svoris nėra privalomas, tik info
-                    } else {
-                        weightInGrams = amount * multiplier;
-                        if (sourceItem.unit === 'vnt') {
-                            const wpu = sourceItem.weightPerUnit || 1; // vengiam 0 per klaidą
-                            ratio = weightInGrams / wpu;
-                        } else {
-                            ratio = weightInGrams / 100;
-                        }
-                    }
-                }
-            } else {
-                sourceItem = this.data.meals.find(m => m.id === id);
-                if (sourceItem) {
-                    weightInGrams = amount * multiplier;
-                    ratio = weightInGrams / sourceItem.totalWeight;
-                }
-            }
-
-            if (!sourceItem) return;
-
-            // Gražiai suformatuojam "X vnt" ar "X g"
-            let displayAmountStr = '';
-            if (isVnt) {
-                displayAmountStr = `${amount} vnt`;
-            } else {
-                displayAmountStr = `${amount} ${unitSelect.options[unitSelect.selectedIndex].text.split(' ')[0]}`;
-                // prirašom kiek susidarė gramų, jei ne gramai ir ne ml
-                if (unitVal !== '1') displayAmountStr += ` (${Math.round(weightInGrams)}g)`;
-            }
-
-            consumed.weight = weightInGrams;
-            consumed.displayAmount = displayAmountStr;
-            consumed.name = sourceItem.name;
-            consumed.type = type;
-            consumed.kcal = sourceItem.kcal * ratio;
-            consumed.protein = sourceItem.protein * ratio;
-            consumed.fat = sourceItem.fat * ratio;
-            consumed.carbs = sourceItem.carbs * ratio;
-            consumed.fiber = (sourceItem.fiber || 0) * ratio;
-
-            // Pridedam į dienos suvestinę
-            const cT = this.data.consumedToday;
-            cT.items.push(consumed);
-            cT.totalKcal += consumed.kcal;
-            cT.totalProtein += consumed.protein;
-            cT.totalFat += consumed.fat;
-            cT.totalCarbs += consumed.carbs;
-            cT.totalFiber += (consumed.fiber || 0);
-
-            this.saveData();
-            this.updateSummaryUI();
-            this.renderTodayMeals();
-            this.closeModal('consumeModal');
-
-            // Jingle ar animacija galėtų būti čia
-            // alert('Skanaus!');
-
-            // Gražinam į Suvestinės tabą
-            document.querySelector('.nav-item[data-target="view-summary"]').click();
-        });
-    },
-
-    renderTodayMeals() {
-        const list = document.getElementById('todayMealsList');
-        if (!list) return;
-        list.innerHTML = '';
-
-        const items = this.data.consumedToday.items || [];
-        const countTag = document.getElementById('todayMealsCountTag');
-        if (countTag) countTag.innerText = items.length;
-
-        if (items.length === 0) {
-            list.innerHTML = '<li class="empty-state">Dar nieko nesuvalgėte.</li>';
-            return;
-        }
-
-        // Rodome nuo naujausio
-        [...items].reverse().forEach(item => {
-            const li = document.createElement('li');
-            li.style.display = 'flex';
-            li.style.justifyContent = 'space-between';
-            li.style.alignItems = 'center';
-            li.style.borderBottom = '1px solid var(--glass-border)';
-            li.style.padding = '10px 0';
-
-            li.innerHTML = `
-                <div>
-                    <strong style="color: var(--text-main)">${item.name}</strong>
-                    <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">
-                        ${item.displayAmount || item.weight + 'g'} | ${item.timestamp}
-                    </div>
-                </div>
-                <div style="display: flex; align-items: center; gap: 10px; text-align: right;">
-                    <div>
-                        <div style="font-weight: 600; color: var(--primary)">${Math.round(item.kcal)} kcal</div>
-                        <div style="font-size: 10px; color: var(--text-muted)">
-                            B:${Math.round(item.protein * 10) / 10} R:${Math.round(item.fat * 10) / 10} A:${Math.round(item.carbs * 10) / 10} S:${Math.round((item.fiber || 0) * 10) / 10}
-                        </div>
-                    </div>
-                    <button class="icon-btn" onclick="app.deleteConsumedItem(${item.id})" title="Pašalinti">
-                        <span class="material-icons-round" style="color: var(--danger); font-size: 18px;">cancel</span>
+                        <span class="material-icons-round" style="color: var(--success); font-size: 24px;">add_circle</span>
                     </button>
                 </div>
             `;
@@ -1148,81 +1365,519 @@ const app = {
         });
     },
 
+    // --- MAISTO SUVARTOJIMAS (FIKSAVIMAS IR REDAGAVIMAS) ---
+    computeConsumePreview(item, type, amount, unitVal) {
+        if (!item || !amount || amount <= 0) {
+            return { ratio: 0, weightInGrams: 0, kcal: 0, protein: 0, fat: 0, carbs: 0, fiber: 0 };
+        }
+
+        let ratio = 0;
+        let weightInGrams = 0;
+
+        if (type === 'food') {
+            if (unitVal === 'vnt') {
+                ratio = amount;
+                weightInGrams = amount * (item.weightPerUnit || 0);
+            } else {
+                const mult = unitVal === '1_ml' ? 1 : (parseFloat(unitVal) || 1);
+                weightInGrams = amount * mult;
+                if (item.unit === 'vnt') {
+                    const wpu = item.weightPerUnit || 1;
+                    ratio = weightInGrams / wpu;
+                } else {
+                    ratio = weightInGrams / 100;
+                }
+            }
+        } else {
+            // meal
+            const servings = item.servings && item.servings > 0 ? item.servings : 1;
+            if (unitVal === 'portion') {
+                ratio = amount / servings;
+                weightInGrams = item.totalWeight ? (item.totalWeight * ratio) : 0;
+            } else {
+                const mult = unitVal === '1_ml' ? 1 : (parseFloat(unitVal) || 1);
+                weightInGrams = amount * mult;
+                ratio = item.totalWeight > 0 ? (weightInGrams / item.totalWeight) : (amount / servings);
+            }
+        }
+
+        return {
+            ratio,
+            weightInGrams,
+            kcal: (item.kcal || 0) * ratio,
+            protein: (item.protein || 0) * ratio,
+            fat: (item.fat || 0) * ratio,
+            carbs: (item.carbs || 0) * ratio,
+            fiber: (item.fiber || item.totalFiber || 0) * ratio
+        };
+    },
+
+    formatUnitLabel(amount, unitVal, weightInGrams, item, type) {
+        if (unitVal === 'vnt') return `${amount} vnt`;
+        if (unitVal === 'portion') {
+            const gInfo = weightInGrams > 0 ? ` (~${Math.round(weightInGrams)}g)` : '';
+            return `${amount} porc.${gInfo}`;
+        }
+        if (unitVal === '1') return `${amount} g`;
+        if (unitVal === '1_ml') return `${amount} ml`;
+        const map = { '5': 'a.š.', '15': 'v.š.', '250': 'stikl.' };
+        const lbl = map[unitVal] || 'g';
+        return `${amount} ${lbl} (${Math.round(weightInGrams)}g)`;
+    },
+
+    renderConsumeQuickChips(unitVal) {
+        const container = document.getElementById('consumeQuickChips');
+        if (!container) return;
+
+        let presets = [];
+        if (unitVal === 'portion' || unitVal === 'vnt') {
+            presets = [0.5, 1, 1.5, 2];
+        } else if (unitVal === '5' || unitVal === '15' || unitVal === '250') {
+            presets = [0.5, 1, 2, 3];
+        } else {
+            presets = [50, 100, 150, 200, 250];
+        }
+
+        const unitSuffix = unitVal === 'portion' ? ' porc.' : unitVal === 'vnt' ? ' vnt' : unitVal === '1_ml' ? ' ml' : unitVal === '1' ? ' g' : '';
+        container.innerHTML = presets.map(v =>
+            `<button type="button" class="quick-amount-chip" onclick="app.applyConsumeChip(${v})">${v}${unitSuffix}</button>`
+        ).join('');
+    },
+
+    applyConsumeChip(val) {
+        const weightInput = document.getElementById('consumeWeight');
+        if (!weightInput) return;
+        weightInput.value = val;
+        weightInput.dispatchEvent(new Event('input'));
+    },
+
+    openConsumeModal(id, type, mealSlot = null) {
+        const item = type === 'food'
+            ? this.data.foods.find(f => f.id === id)
+            : this.data.meals.find(m => m.id === id);
+
+        if (!item) return;
+
+        document.getElementById('consumeModalTitle').innerText = item.name;
+        document.getElementById('consumeItemId').value = id;
+        document.getElementById('consumeItemType').value = type;
+
+        const slot = mealSlot || this.activeMealSlot || this.getDefaultMealSlot();
+        this.selectMealSlot('consumeMealSlotPills', slot);
+
+        const weightInput = document.getElementById('consumeWeight');
+        const unitSelect = document.getElementById('consumeUnit');
+
+        const portionOpt = unitSelect.querySelector('option[value="portion"]');
+        const vntOpt = unitSelect.querySelector('option[value="vnt"]');
+
+        if (portionOpt) {
+            if (type === 'meal') {
+                const servings = item.servings && item.servings > 0 ? item.servings : 1;
+                const gPerPortion = item.totalWeight > 0 ? ` (~${Math.round(item.totalWeight / servings)}g)` : '';
+                portionOpt.innerText = `Porcija${gPerPortion}`;
+                portionOpt.style.display = 'block';
+                portionOpt.disabled = false;
+            } else {
+                portionOpt.style.display = 'none';
+                portionOpt.disabled = true;
+            }
+        }
+
+        if (vntOpt) {
+            const showVnt = (type === 'food' && item.unit === 'vnt');
+            vntOpt.style.display = showVnt ? 'block' : 'none';
+            vntOpt.disabled = !showVnt;
+        }
+
+        // Prisiminti paskutinį kiekį ir matavimo vienetą
+        let defaultUnit = '1';
+        let defaultAmount = '';
+        if (type === 'meal') {
+            defaultUnit = item.lastUnit || 'portion';
+            defaultAmount = item.lastAmount || '1';
+        } else {
+            if (item.unit === 'vnt') defaultUnit = 'vnt';
+            else if (item.unit === 'ml') defaultUnit = '1_ml';
+            else defaultUnit = '1';
+
+            if (item.lastUnit) defaultUnit = item.lastUnit;
+            if (item.lastAmount) defaultAmount = item.lastAmount;
+            else if (defaultUnit === 'vnt') defaultAmount = '1';
+        }
+
+        unitSelect.value = defaultUnit;
+        weightInput.value = defaultAmount;
+        this.renderConsumeQuickChips(defaultUnit);
+
+        const calculateLive = () => {
+            const amount = parseFloat((weightInput.value || '').replace(',', '.')) || 0;
+            const unitVal = unitSelect.value;
+            const res = this.computeConsumePreview(item, type, amount, unitVal);
+
+            document.getElementById('consumeCalcKcal').innerText = Math.round(res.kcal);
+            const macrosEl = document.getElementById('consumeCalcMacros');
+            if (macrosEl) {
+                macrosEl.innerText = `B: ${res.protein.toFixed(1)}g · R: ${res.fat.toFixed(1)}g · A: ${res.carbs.toFixed(1)}g · S: ${res.fiber.toFixed(1)}g`;
+            }
+        };
+
+        weightInput.oninput = calculateLive;
+        unitSelect.onchange = () => {
+            this.renderConsumeQuickChips(unitSelect.value);
+            calculateLive();
+        };
+
+        calculateLive();
+        this.showModal('consumeModal');
+        setTimeout(() => {
+            weightInput.focus();
+            weightInput.select();
+        }, 80);
+    },
+
+    logItemToActiveDay(sourceItem, type, amount, unitVal, mealSlot) {
+        const res = this.computeConsumePreview(sourceItem, type, amount, unitVal);
+        if (res.ratio <= 0) return null;
+
+        const displayAmountStr = this.formatUnitLabel(amount, unitVal, res.weightInGrams, sourceItem, type);
+
+        const consumed = {
+            id: Date.now() + Math.floor(Math.random() * 1000),
+            timestamp: new Date().toLocaleTimeString('lt-LT', { hour: '2-digit', minute: '2-digit' }),
+            mealType: mealSlot || this.getDefaultMealSlot(),
+            sourceId: sourceItem.id,
+            type: type,
+            name: sourceItem.name,
+            weight: res.weightInGrams,
+            rawAmount: amount,
+            rawUnit: unitVal,
+            displayAmount: displayAmountStr,
+            kcal: res.kcal,
+            protein: res.protein,
+            fat: res.fat,
+            carbs: res.carbs,
+            fiber: res.fiber
+        };
+
+        // Atnaujinti naudojimo statistiką ir paskutinį kiekį
+        sourceItem.useCount = (sourceItem.useCount || 0) + 1;
+        sourceItem.lastUsed = Date.now();
+        sourceItem.lastAmount = amount;
+        sourceItem.lastUnit = unitVal;
+
+        const dayRec = this.getActiveDayRecord(true);
+        if (!dayRec.items) dayRec.items = [];
+        dayRec.items.push(consumed);
+        this.recalculateDayTotals(dayRec);
+
+        this.saveData();
+        this.updateSummaryUI();
+        this.renderTodayMeals();
+        this.renderFoodsList(document.getElementById('foodSearch')?.value || '');
+        this.renderMealsList(document.getElementById('mealSearch')?.value || '');
+        return consumed;
+    },
+
+    instantConsume(id, type) {
+        const sourceItem = type === 'food'
+            ? this.data.foods.find(f => f.id === id)
+            : this.data.meals.find(m => m.id === id);
+        if (!sourceItem) return;
+
+        const amount = sourceItem.lastAmount || (type === 'meal' ? 1 : (sourceItem.unit === 'vnt' ? 1 : 100));
+        const unitVal = sourceItem.lastUnit || (type === 'meal' ? 'portion' : (sourceItem.unit === 'vnt' ? 'vnt' : sourceItem.unit === 'ml' ? '1_ml' : '1'));
+        const slot = this.getSelectedMealSlot('quickAddMealSlotPills');
+
+        const added = this.logItemToActiveDay(sourceItem, type, amount, unitVal, slot);
+        if (added) {
+            this.showToast(`Pridėta: ${added.name} (+${Math.round(added.kcal)} kcal)`);
+        }
+    },
+
+    setupConsumeForm() {
+        const form = document.getElementById('consumeForm');
+        form.addEventListener('submit', (e) => {
+            e.preventDefault();
+
+            const id = parseInt(document.getElementById('consumeItemId').value, 10);
+            const type = document.getElementById('consumeItemType').value;
+            const amount = parseFloat((document.getElementById('consumeWeight').value || '').replace(',', '.'));
+            const unitVal = document.getElementById('consumeUnit').value;
+            const mealSlot = this.getSelectedMealSlot('consumeMealSlotPills');
+
+            if (!amount || amount <= 0) return;
+
+            const sourceItem = type === 'food'
+                ? this.data.foods.find(f => f.id === id)
+                : this.data.meals.find(m => m.id === id);
+            if (!sourceItem) return;
+
+            const added = this.logItemToActiveDay(sourceItem, type, amount, unitVal, mealSlot);
+            this.closeModal('consumeModal');
+
+            if (added) {
+                this.showToast(`Pridėta: ${added.name} (+${Math.round(added.kcal)} kcal)`);
+            }
+        });
+    },
+
+    // --- JAU SUVESTO ĮRAŠO REDAGAVIMAS ---
+    openEditConsumedModal(itemId) {
+        const dayRec = this.getActiveDayRecord(false);
+        if (!dayRec || !dayRec.items) return;
+        const item = dayRec.items.find(i => i.id === itemId);
+        if (!item) return;
+
+        document.getElementById('editConsumedId').value = item.id;
+        document.getElementById('editConsumedName').value = item.name || '';
+        this.selectMealSlot('editMealSlotPills', this.inferMealSlot(item));
+
+        document.getElementById('editConsumedKcal').value = Math.round(item.kcal || 0);
+        document.getElementById('editConsumedProtein').value = Math.round((item.protein || 0) * 10) / 10;
+        document.getElementById('editConsumedFat').value = Math.round((item.fat || 0) * 10) / 10;
+        document.getElementById('editConsumedCarbs').value = Math.round((item.carbs || 0) * 10) / 10;
+        document.getElementById('editConsumedFiber').value = Math.round((item.fiber || 0) * 10) / 10;
+
+        // Proporcinis skaičiavimas jei yra kiekis
+        const scaleGroup = document.getElementById('editScaleGroup');
+        const amountInput = document.getElementById('editConsumedAmount');
+        const unitLabel = document.getElementById('editScaleUnitLabel');
+
+        let baseAmount = item.rawAmount || item.weight || 0;
+        let baseUnitText = 'g';
+        if (item.rawUnit === 'vnt') baseUnitText = 'vnt';
+        else if (item.rawUnit === 'portion') baseUnitText = 'porc.';
+        else if (item.rawUnit === '1_ml') baseUnitText = 'ml';
+
+        if (baseAmount > 0 && item.kcal > 0) {
+            this.editingConsumedBase = {
+                amount: baseAmount,
+                unitText: baseUnitText,
+                rawUnit: item.rawUnit || '1',
+                kcal: item.kcal,
+                protein: item.protein || 0,
+                fat: item.fat || 0,
+                carbs: item.carbs || 0,
+                fiber: item.fiber || 0
+            };
+            scaleGroup.style.display = 'block';
+            unitLabel.innerText = baseUnitText;
+            amountInput.value = Math.round(baseAmount * 10) / 10;
+        } else {
+            this.editingConsumedBase = null;
+            scaleGroup.style.display = 'none';
+        }
+
+        this.showModal('editConsumedModal');
+    },
+
+    onEditConsumedAmountInput() {
+        if (!this.editingConsumedBase) return;
+        const newAmt = parseFloat((document.getElementById('editConsumedAmount').value || '').replace(',', '.'));
+        if (!newAmt || newAmt <= 0) return;
+        const factor = newAmt / this.editingConsumedBase.amount;
+
+        document.getElementById('editConsumedKcal').value = Math.round(this.editingConsumedBase.kcal * factor);
+        document.getElementById('editConsumedProtein').value = Math.round(this.editingConsumedBase.protein * factor * 10) / 10;
+        document.getElementById('editConsumedFat').value = Math.round(this.editingConsumedBase.fat * factor * 10) / 10;
+        document.getElementById('editConsumedCarbs').value = Math.round(this.editingConsumedBase.carbs * factor * 10) / 10;
+        document.getElementById('editConsumedFiber').value = Math.round(this.editingConsumedBase.fiber * factor * 10) / 10;
+    },
+
+    setupEditConsumedForm() {
+        const form = document.getElementById('editConsumedForm');
+        if (!form) return;
+
+        form.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const id = parseInt(document.getElementById('editConsumedId').value, 10);
+            const dayRec = this.getActiveDayRecord(false);
+            if (!dayRec || !dayRec.items) return;
+
+            const item = dayRec.items.find(i => i.id === id);
+            if (!item) return;
+
+            item.name = document.getElementById('editConsumedName').value.trim() || item.name;
+            item.mealType = this.getSelectedMealSlot('editMealSlotPills');
+            item.kcal = parseFloat(document.getElementById('editConsumedKcal').value) || 0;
+            item.protein = parseFloat((document.getElementById('editConsumedProtein').value || '0').replace(',', '.')) || 0;
+            item.fat = parseFloat((document.getElementById('editConsumedFat').value || '0').replace(',', '.')) || 0;
+            item.carbs = parseFloat((document.getElementById('editConsumedCarbs').value || '0').replace(',', '.')) || 0;
+            item.fiber = parseFloat((document.getElementById('editConsumedFiber').value || '0').replace(',', '.')) || 0;
+
+            if (this.editingConsumedBase) {
+                const newAmt = parseFloat((document.getElementById('editConsumedAmount').value || '').replace(',', '.'));
+                if (newAmt && newAmt > 0) {
+                    const factor = newAmt / this.editingConsumedBase.amount;
+                    item.rawAmount = newAmt;
+                    if (item.weight) item.weight = item.weight * factor;
+                    item.displayAmount = `${newAmt} ${this.editingConsumedBase.unitText}`;
+                }
+            }
+
+            this.recalculateDayTotals(dayRec);
+            this.saveData();
+            this.updateSummaryUI();
+            this.renderTodayMeals();
+            this.closeModal('editConsumedModal');
+            this.showToast('Įrašas atnaujintas!');
+        });
+    },
+
+    // --- DIENOS VALGIŲ ATVAIZDAVIMAS (SUGRUPUOTA PAGAL VALGIUS) ---
+    renderTodayMeals() {
+        const container = document.getElementById('todayMealsContainer');
+        if (!container) return;
+
+        const dayRec = this.getActiveDayRecord(false);
+        const items = dayRec && dayRec.items ? dayRec.items : [];
+
+        const countTag = document.getElementById('todayMealsCountTag');
+        if (countTag) countTag.innerText = items.length;
+
+        const grouped = { breakfast: [], lunch: [], dinner: [], snack: [] };
+        items.forEach(item => {
+            const slot = this.inferMealSlot(item);
+            grouped[slot].push(item);
+        });
+
+        container.innerHTML = this.mealSlotsMeta.map(slotMeta => {
+            const slotItems = grouped[slotMeta.key];
+            const slotKcal = Math.round(slotItems.reduce((s, i) => s + (i.kcal || 0), 0));
+
+            const itemsHtml = slotItems.length > 0
+                ? `<ul class="meal-slot-items">
+                    ${slotItems.map(item => `
+                        <li class="consumed-item-row">
+                            <div class="consumed-item-main" onclick="app.openEditConsumedModal(${item.id})">
+                                <div class="consumed-item-name">${this.escapeHtml(item.name)}</div>
+                                <div class="consumed-item-meta">
+                                    ${this.escapeHtml(item.displayAmount || Math.round(item.weight || 0) + 'g')} · B:${Math.round((item.protein || 0) * 10) / 10} R:${Math.round((item.fat || 0) * 10) / 10} A:${Math.round((item.carbs || 0) * 10) / 10} S:${Math.round((item.fiber || 0) * 10) / 10}
+                                </div>
+                            </div>
+                            <div class="consumed-item-right">
+                                <div style="font-weight: 600; font-size: 13px; color: var(--primary); margin-right: 2px;">${Math.round(item.kcal || 0)}</div>
+                                <button class="icon-btn" style="padding: 4px;" onclick="app.openEditConsumedModal(${item.id})" title="Redaguoti">
+                                    <span class="material-icons-round" style="font-size: 17px;">edit</span>
+                                </button>
+                                <button class="icon-btn" style="padding: 4px;" onclick="app.deleteConsumedItem(${item.id})" title="Pašalinti">
+                                    <span class="material-icons-round" style="color: var(--danger); font-size: 17px;">close</span>
+                                </button>
+                            </div>
+                        </li>
+                    `).join('')}
+                </ul>`
+                : '';
+
+            return `
+                <div class="meal-slot-block">
+                    <div class="meal-slot-header">
+                        <div class="meal-slot-title">
+                            <span class="material-icons-round">${slotMeta.icon}</span>
+                            <span>${slotMeta.label}</span>
+                            <span class="meal-slot-kcal">${slotKcal > 0 ? `· ${slotKcal} kcal` : ''}</span>
+                        </div>
+                        <button class="meal-slot-add-btn" onclick="app.openQuickAddModal('${slotMeta.key}')" title="Pridėti į ${slotMeta.label.toLowerCase()}">
+                            <span class="material-icons-round" style="font-size: 16px;">add</span>
+                        </button>
+                    </div>
+                    ${itemsHtml}
+                </div>
+            `;
+        }).join('');
+    },
+
+    findPreviousDayWithItems(beforeDateStr) {
+        const candidates = [...this.data.history]
+            .filter(h => h.date < beforeDateStr && h.items && h.items.length > 0)
+            .sort((a, b) => b.date.localeCompare(a.date));
+        return candidates[0] || null;
+    },
+
+    repeatYesterdayMeals() {
+        const selDate = this.selectedDate || this.data.consumedToday.date;
+        const prevDay = this.findPreviousDayWithItems(selDate);
+        if (!prevDay) {
+            return this.showToast('Nerasta ankstesnės dienos valgių kopijavimui.', 'info');
+        }
+
+        if (!confirm(`Pakartoti ${prevDay.items.length} valgių iš ${prevDay.date} į pasirinktą dieną?`)) return;
+
+        const targetDay = this.getActiveDayRecord(true);
+        if (!targetDay.items) targetDay.items = [];
+
+        const nowTime = new Date().toLocaleTimeString('lt-LT', { hour: '2-digit', minute: '2-digit' });
+        prevDay.items.forEach((it, idx) => {
+            targetDay.items.push({
+                ...it,
+                id: Date.now() + idx + Math.floor(Math.random() * 1000),
+                timestamp: it.timestamp || nowTime,
+                mealType: this.inferMealSlot(it)
+            });
+        });
+
+        this.recalculateDayTotals(targetDay);
+        this.saveData();
+        this.updateSummaryUI();
+        this.renderTodayMeals();
+        this.showToast(`Nukopijuota ${prevDay.items.length} valgių!`);
+    },
+
     // --- ISTORIJA IR PROGRESAS ---
     setHistoryTab(tab) {
+        this.historyTab = tab;
         document.getElementById('tab-btn-weight').classList.toggle('active', tab === 'weight');
         document.getElementById('tab-btn-macros').classList.toggle('active', tab === 'macros');
-        
+
         document.getElementById('history-weight-panel').classList.toggle('hidden', tab !== 'weight');
         document.getElementById('history-macros-panel').classList.toggle('hidden', tab !== 'macros');
+
+        // Perpiešti aktyvaus tabo grafiką teisingais matmenimis
+        this.renderHistory(false);
+    },
+
+    setHistoryTimeframe(days) {
+        this.historyTimeframe = days;
+        document.querySelectorAll('.timeframe-btn').forEach(btn => btn.classList.remove('active'));
+        const activeBtn = document.getElementById(`tf-${days}`);
+        if (activeBtn) activeBtn.classList.add('active');
+        this.renderHistory(true);
     },
 
     openWeightModal() {
+        const input = document.getElementById('historyWeightInput');
+        if (input && this.data.profile.weight) {
+            input.placeholder = String(this.data.profile.weight);
+        }
         this.showModal('weightLogModal');
         setTimeout(() => document.getElementById('historyWeightInput').focus(), 100);
     },
 
-    renderMacroProgress(periodData) {
-        if (!periodData || periodData.length === 0) return;
-        const p = this.data.profile;
-        const weight = p.weight || 70;
-        const targetP = p.macros?.protein || (weight * 2.0);
-        const targetF = p.macros?.fat || (weight * 1.0);
-        const targetC = p.macros?.carbs || 200;
-
-        let sumP = 0, sumF = 0, sumC = 0;
-        periodData.forEach(d => {
-            sumP += (d.totalProtein || 0);
-            sumF += (d.totalFat || 0);
-            sumC += (d.totalCarbs || 0);
-        });
-
-        const len = periodData.length;
-        const avgP = sumP / len;
-        const avgF = sumF / len;
-        const avgC = sumC / len;
-
-        const el = (id, val) => { const e = document.getElementById(id); if (e) e.innerText = Math.round(val); };
-        el('avgProtein', avgP); el('targetProtein', targetP);
-        el('avgFat', avgF); el('targetFat', targetF);
-        el('avgCarbs', avgC); el('targetCarbs', targetC);
-
-        const w = (id, val, target) => {
-            const e = document.getElementById(id);
-            if (e) {
-                const percent = Math.min(100, (val / target) * 100) || 0;
-                e.style.width = percent + '%';
-            }
-        };
-        w('avgProteinBar', avgP, targetP);
-        w('avgFatBar', avgF, targetF);
-        w('avgCarbsBar', avgC, targetC);
-    },
-
     saveWeightHistory() {
         const input = document.getElementById('historyWeightInput');
-        const weight = parseFloat(input.value.replace(',', '.'));
-        if (!weight || weight < 30) return alert('Įveskite teisingą svorį!');
+        const weight = parseFloat((input.value || '').replace(',', '.'));
+        if (!weight || weight < 30 || weight > 300) return this.showToast('Įveskite teisingą svorį!', 'error');
 
         const oldWeight = this.data.profile.weight || 0;
-        const diff = weight - oldWeight;
+        const diff = oldWeight > 0 ? weight - oldWeight : 0;
 
         this.data.profile.weight = weight;
+        this.data.consumedToday.weight = weight;
+        this.data.consumedToday.weightLogged = true;
 
         this.saveData();
         this.updateProfileUI();
         this.calculateDailyNeeds();
+        this.renderHistory(false);
 
         input.value = '';
-
-        const wDisplay = document.getElementById('currentWeightDisplay');
-        if (wDisplay) wDisplay.innerText = weight;
 
         const msgDiv = document.getElementById('weightDiffMessage');
         if (msgDiv) {
             msgDiv.style.display = 'block';
-            if (Math.abs(diff) < 0.01) {
-                msgDiv.innerHTML = '<span style="color: var(--text-muted)">Išsaugota (Nepakito)</span>';
+            if (Math.abs(diff) < 0.05) {
+                msgDiv.innerHTML = '<span style="color: var(--text-muted)">Išsaugota (nepakito)</span>';
             } else if (diff < 0) {
                 msgDiv.innerHTML = `<span style="color: var(--success); font-weight: bold;">Išsaugota! ${diff.toFixed(1)} kg</span>`;
             } else {
@@ -1232,32 +1887,84 @@ const app = {
             setTimeout(() => {
                 msgDiv.style.display = 'none';
                 this.closeModal('weightLogModal');
-            }, 1500);
+            }, 1100);
         } else {
             this.closeModal('weightLogModal');
         }
+        this.showToast(`Svoris užfiksuotas: ${weight.toFixed(1)} kg`);
     },
 
-    setHistoryTimeframe(days) {
-        this.historyTimeframe = days;
-
-        // Atnaujinti mygtukų stilius
-        document.querySelectorAll('.timeframe-btn').forEach(btn => btn.classList.remove('active'));
-        const activeBtn = document.getElementById(`tf-${days}`);
-        if (activeBtn) activeBtn.classList.add('active');
-
-        this.renderHistory();
-    },
-
-    renderHistory() {
-        // Apskaičiuojame ir atnaujiname svorio suvestinę
-        let startWeight = 0;
-        if (this.data.history && this.data.history.length > 0) {
-            const firstWithWeight = this.data.history.find(r => r.weight && r.weight > 0);
-            if (firstWithWeight) startWeight = firstWithWeight.weight;
+    getCombinedDaysForProgress() {
+        const all = [...(this.data.history || [])];
+        const today = this.data.consumedToday;
+        if (today && ((today.totalKcal || 0) > 0 || today.weightLogged || (today.weight || 0) > 0)) {
+            all.push({
+                ...today,
+                tdee: this.data.profile.tdee || 0,
+                weight: today.weight || this.data.profile.weight || 0
+            });
         }
-        if (!startWeight) startWeight = this.data.profile.weight || 0;
-        const currentWeight = this.data.profile.weight || 0;
+        return all.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+    },
+
+    renderMacroProgress(periodData) {
+        const p = this.data.profile;
+        const targetP = p.macros?.protein || 100;
+        const targetF = p.macros?.fat || 60;
+        const targetC = p.macros?.carbs || 200;
+        const targetFib = p.macros?.fiber || 25;
+
+        let sumP = 0, sumF = 0, sumC = 0, sumFib = 0;
+        const len = periodData ? periodData.length : 0;
+
+        if (len > 0) {
+            periodData.forEach(d => {
+                sumP += (d.totalProtein || 0);
+                sumF += (d.totalFat || 0);
+                sumC += (d.totalCarbs || 0);
+                sumFib += (d.totalFiber || 0);
+            });
+        }
+
+        const avgP = len ? sumP / len : 0;
+        const avgF = len ? sumF / len : 0;
+        const avgC = len ? sumC / len : 0;
+        const avgFib = len ? sumFib / len : 0;
+
+        const setEl = (id, val) => { const e = document.getElementById(id); if (e) e.innerText = Math.round(val); };
+        setEl('avgProtein', avgP); setEl('targetProtein', targetP);
+        setEl('avgFat', avgF); setEl('targetFat', targetF);
+        setEl('avgCarbs', avgC); setEl('targetCarbs', targetC);
+        setEl('avgFiber', avgFib); setEl('targetFiber', targetFib);
+
+        const setBar = (id, val, target) => {
+            const e = document.getElementById(id);
+            if (e) {
+                const percent = target > 0 ? Math.min(100, (val / target) * 100) : 0;
+                e.style.width = `${percent}%`;
+            }
+        };
+        setBar('avgProteinBar', avgP, targetP);
+        setBar('avgFatBar', avgF, targetF);
+        setBar('avgCarbsBar', avgC, targetC);
+        setBar('avgFiberBar', avgFib, targetFib);
+    },
+
+    renderHistory(triggerAi = true) {
+        // Atnaujinti VISAS laikotarpio etiketes (7 d. / 14 d. / 30 d.)
+        document.querySelectorAll('.history-period-text').forEach(el => {
+            el.innerText = `${this.historyTimeframe} d.`;
+        });
+
+        const allDays = this.getCombinedDaysForProgress();
+        const nutritionDaysAll = allDays.filter(d => (d.totalKcal || 0) > 0);
+        const nutritionPeriod = nutritionDaysAll.slice(-this.historyTimeframe);
+        const weightDaysAll = allDays.filter(d => d.weight && d.weight > 0);
+        const weightPeriod = weightDaysAll.slice(-this.historyTimeframe);
+
+        // Svorio suvestinė
+        let startWeight = weightDaysAll.length > 0 ? weightDaysAll[0].weight : (this.data.profile.weight || 0);
+        const currentWeight = this.data.profile.weight || (weightDaysAll.length > 0 ? weightDaysAll[weightDaysAll.length - 1].weight : 0);
         const weightChange = currentWeight - startWeight;
 
         const startWeightDisp = document.getElementById('startWeightDisplay');
@@ -1267,96 +1974,76 @@ const app = {
         if (startWeightDisp) startWeightDisp.innerText = startWeight ? startWeight.toFixed(1) : '0';
         if (currWeightDisp) currWeightDisp.innerText = currentWeight ? currentWeight.toFixed(1) : '0';
         if (weightChangeDisp) {
-            weightChangeDisp.innerText = weightChange === 0 ? "0.0" : (weightChange > 0 ? "+" : "") + weightChange.toFixed(1);
-            if (weightChange === 0) {
+            weightChangeDisp.innerText = Math.abs(weightChange) < 0.05 ? '0.0' : (weightChange > 0 ? '+' : '') + weightChange.toFixed(1);
+            if (Math.abs(weightChange) < 0.05) {
                 weightChangeDisp.style.color = 'var(--text-muted)';
             } else {
                 const userGoalToGain = (this.data.profile.goal || 0) > 0;
-                if ((weightChange < 0 && !userGoalToGain) || (weightChange > 0 && userGoalToGain)) {
-                    weightChangeDisp.style.color = 'var(--success)';
-                } else {
-                    weightChangeDisp.style.color = 'var(--danger)';
-                }
+                weightChangeDisp.style.color = ((weightChange < 0 && !userGoalToGain) || (weightChange > 0 && userGoalToGain))
+                    ? 'var(--success)'
+                    : 'var(--danger)';
             }
         }
 
-        // Išvalome vidurkį ir balansą jei nėra istorijos
-        const d7Kcal = document.getElementById('avg7dKcal');
-        const d7Training = document.getElementById('avg7dTraining');
+        // Mitybos statistika
+        const avgKcalEl = document.getElementById('avg7dKcal');
+        const avgDiffEl = document.getElementById('avg7dDiff');
         const weeklyBal = document.getElementById('weeklyBalance');
-        const avgDaysText = document.getElementById('avgDaysText');
-        const balancePeriodText = document.getElementById('balancePeriodText');
         const fatProjText = document.getElementById('fatProjectionText');
 
-        if (d7Kcal) d7Kcal.innerText = '0';
-        if (d7Training) d7Training.innerText = '0';
-        if (avgDaysText) avgDaysText.innerText = this.historyTimeframe;
-        if (balancePeriodText) balancePeriodText.innerText = `${this.historyTimeframe} d.`;
-
-        if (weeklyBal) {
-            weeklyBal.innerText = '0';
-            weeklyBal.style.color = 'var(--text-main)';
-        }
-        if (fatProjText) {
-            fatProjText.innerText = 'Nėra duomenų prognozei';
-            fatProjText.style.color = 'var(--text-muted)';
-        }
-
-        if (!this.data.history || this.data.history.length === 0) {
-            this.renderHistoryChart([]);
+        if (nutritionPeriod.length === 0) {
+            if (avgKcalEl) avgKcalEl.innerText = '0';
+            if (avgDiffEl) { avgDiffEl.innerText = '0'; avgDiffEl.style.color = 'var(--text-muted)'; }
+            if (weeklyBal) { weeklyBal.innerText = '0 kcal'; weeklyBal.style.color = 'var(--text-main)'; }
+            if (fatProjText) { fatProjText.innerText = 'Nėra duomenų prognozei'; fatProjText.style.color = 'var(--text-muted)'; }
+            this.renderMacroProgress([]);
+            this.renderCaloriesChart([]);
+            this.renderHistoryChart(weightPeriod);
+            this.updateConsistencyUI(0, 0);
+            if (triggerAi) this.analyzeWeeklyInsights([]);
             return;
         }
 
-        // Imame tik pasirinktą dienų kiekį (iš galo, t.y. naujausias dienas)
-        const periodData = this.data.history.slice(-this.historyTimeframe);
-
         let sumKcal = 0;
-        let sumTraining = 0;
+        let sumTarget = 0;
         let periodBalanceKcal = 0;
+        let greenDays = 0;
 
-        periodData.forEach(r => {
-            sumKcal += (r.totalKcal || 0);
-            sumTraining += (r.trainingKcal || 0);
+        nutritionPeriod.forEach(r => {
+            const eaten = r.totalKcal || 0;
+            const target = r.tdee || this.data.profile.tdee || 0;
+            const maintenanceTDEE = target - (this.data.profile.goal || 0);
 
-            // Treniruočių Kcal priedas
-            const burnedKcal = r.trainingKcal || 0;
+            sumKcal += eaten;
+            sumTarget += target;
+            periodBalanceKcal += (maintenanceTDEE - eaten);
 
-            // ISTORINIS TDEE jau turi įskaičiuotą tikslą (pvz. -500). 
-            // Kad gautume TIKRĄJĮ deficitą (sutaupytas kalorijas nuo PALAIKYMO normos),
-            // Mes "nuimame" dabartinį tikslą atgaline data (r.tdee - this.data.profile.goal).
-            // Taip gausime kalorijas, kurias vartotojas sudegina per dieną (BMR * Activity).
-            const maintenanceTDEE = r.tdee - (this.data.profile.goal || 0);
-
-            let dynamicMaintenanceTDEE = maintenanceTDEE;
-            // Jei vartotojas prideda sporto kalorijas prie normos, vadinasi jos irgi padidina jo 
-            // dienos išeikvojimą ir leidžia suvalgyti daugiau neprarandant deficito dalies.
-            // Arba net jei neprideda – jo realus palaikymas su sportu TĄ DIENĄ išaugo!
-            // Tiksliausiam deficitui apskaičiuoti, sportas visada didina "Palaikymo TDEE".
-            dynamicMaintenanceTDEE += burnedKcal;
-
-            // Balansas: Tikrasis Palaikymo TDEE - Faktiškai suvartota
-            periodBalanceKcal += (dynamicMaintenanceTDEE - (r.totalKcal || 0));
+            if (target > 0 && eaten <= target + 50) {
+                greenDays++;
+            }
         });
 
-        const avgKcal = Math.round(sumKcal / periodData.length);
-        const avgTraining = Math.round(sumTraining / periodData.length);
+        const avgKcal = Math.round(sumKcal / nutritionPeriod.length);
+        const avgTarget = Math.round(sumTarget / nutritionPeriod.length);
+        const avgDiff = avgKcal - avgTarget;
 
-        if (d7Kcal) d7Kcal.innerText = avgKcal;
-        if (d7Training) d7Training.innerText = avgTraining;
+        if (avgKcalEl) avgKcalEl.innerText = avgKcal;
+        if (avgDiffEl) {
+            avgDiffEl.innerText = avgDiff > 0 ? `+${avgDiff}` : `${avgDiff}`;
+            avgDiffEl.style.color = avgDiff <= 50 ? 'var(--success)' : 'var(--danger)';
+        }
 
-        // Pervadinome balanso mygtuką, todėl tekstas lieka "+... kcal sutaupyta / viršyta" per nustatytą laikotarpį
         if (weeklyBal) {
             const roundedBal = Math.round(periodBalanceKcal);
             if (roundedBal >= 0) {
-                weeklyBal.innerText = `+${roundedBal} kcal sutaupyta iš viso`;
+                weeklyBal.innerText = `-${roundedBal} kcal deficitas`;
                 weeklyBal.style.color = 'var(--success)';
             } else {
-                weeklyBal.innerText = `${Math.abs(roundedBal)} kcal viršyta iš viso`;
+                weeklyBal.innerText = `+${Math.abs(roundedBal)} kcal perteklius`;
                 weeklyBal.style.color = 'var(--danger)';
             }
         }
 
-        // Teorinis riebalų pokytis (7700 kcal = 1 kg riebalų)
         if (fatProjText) {
             const fatLossKg = periodBalanceKcal / 7700;
             if (fatLossKg >= 0) {
@@ -1368,261 +2055,126 @@ const app = {
             }
         }
 
-        // Gamification: Konsistencija
-        let greenDays = 0;
-        periodData.forEach(r => {
-            const burned = r.trainingKcal || 0;
-            const target = r.tdee + (this.data.profile.eatBackCalories !== false ? burned : 0);
-            if ((r.totalKcal || 0) <= target + 50) {
-                greenDays++;
-            }
-        });
-        const consistencyPercent = periodData.length > 0 ? Math.round((greenDays / periodData.length) * 100) : 0;
-        
-        const consistencyElem = document.getElementById('consistencyPercent');
-        const consistencyDaysElem = document.getElementById('consistencyDays');
-        const consistencyRing = document.getElementById('consistencyRing');
-        
-        if (consistencyElem) consistencyElem.innerText = `${consistencyPercent}%`;
-        if (consistencyDaysElem) consistencyDaysElem.innerText = `${greenDays} iš ${periodData.length} dienų`;
-        if (consistencyRing) {
-            consistencyRing.style.background = `conic-gradient(var(--success) ${consistencyPercent}%, rgba(255,255,255,0.1) 0%)`;
-        }
+        this.updateConsistencyUI(greenDays, nutritionPeriod.length);
+        this.renderMacroProgress(nutritionPeriod);
+        this.renderCaloriesChart(nutritionPeriod);
+        this.renderHistoryChart(weightPeriod);
 
-        this.renderMacroProgress(periodData);
-        this.renderHistoryChart(periodData);
-        this.analyzeWeeklyInsights(periodData);
-    },
-
-    async analyzeWeeklyInsights(periodData) {
-        const msgEl = document.getElementById('aiCoachMessage');
-        if (!msgEl) return;
-
-        if (!periodData || periodData.length < 1) {
-            msgEl.innerText = 'Trūksta duomenų analizei. Pridėkite šiandienos suvalgytą maistą.';
-            return;
-        }
-
-        const p = this.data.profile;
-        const hasApiKey = p.geminiApiKey && p.geminiApiKey.trim().length > 5;
-
-        if (!hasApiKey) {
-            this.renderRuleBasedWeeklyInsights(periodData);
-            return;
-        }
-
-        msgEl.innerHTML = `<span style="color:var(--primary); display:flex; align-items:center; gap:5px;"><span class="material-icons-round" style="animation: spin 2s linear infinite; font-size:16px;">sync</span> Analizuojama...</span>`;
-
-        const historyLog = periodData.map(d => {
-            return {
-                data: d.date,
-                suvartota_kcal: Math.round(d.totalKcal),
-                norma_kcal: Math.round(this.data.profile.eatBackCalories ? d.tdee + d.trainingKcal : d.tdee),
-                baltymai: Math.round(d.totalProtein),
-                riebalai: Math.round(d.totalFat),
-                angliavandeniai: Math.round(d.totalCarbs),
-                skaidulos: Math.round(d.totalFiber || 0),
-                sportas_kcal: Math.round(d.trainingKcal),
-                svoris_kg: d.weight || "Neregistruota"
-            };
-        });
-
-        const promptText = `Esate profesionalus, draugiškas mitybos treneris (AI asistentas). Išanalizuokite šiuos vartotojo praėjusios savaitės mitybos ir svorio duomenis:
-Vartotojo profilis:
-- Ūgis: ${p.height} cm
-- Svoris: ${p.weight} kg
-- Lytis: ${p.gender === 'male' ? 'Vyras' : 'Moteris'}
-- Tikslinė norma: ${p.tdee} kcal
-
-Savaitės istorija:
-${JSON.stringify(historyLog, null, 2)}
-
-Užduotis:
-Parašykite 1 trumpą, asmenišką ir motyvuojančią žinutę (iki 3-4 sakinių, nenaudokite sveikinimo kaip "Labas", tiesiog pradėkite mintį). Pastebėkite dėsningumus, pagirkite už pastangas arba patarkite ką lengvai pakeisti (pvz. dėl baltymų ar svorio tendencijos). Rašykite šiltai ir natūraliai lietuvių kalba, lyg rašytumėte tiesiai vartotojui. Grąžinkite TIK pačios žinutės tekstą, nenaudokite jokių įžangų ar etikečių (pvz. nerašykite "Žinutė:").`;
-
-        try {
-            let responseText = await this.callGeminiAPI(promptText);
-            
-            // Šaliname galimus AI sugeneruotus prefix'us
-            responseText = responseText.replace(/^(?:\*\*Žinutė:\*\*|\*Žinutė:\*|Žinutė:|Zinute:)\s*/i, '').trim();
-            
-            msgEl.innerHTML = responseText;
-        } catch (err) {
-            console.error("AI įžvalgų klaida:", err);
-            this.renderRuleBasedWeeklyInsights(periodData);
+        if (triggerAi) {
+            this.analyzeWeeklyInsights(nutritionPeriod);
         }
     },
 
-    renderRuleBasedWeeklyInsights(periodData) {
-        const msgEl = document.getElementById('aiCoachMessage');
-        if (!msgEl) return;
+    updateConsistencyUI(greenDays, totalDays) {
+        const pct = totalDays > 0 ? Math.round((greenDays / totalDays) * 100) : 0;
+        const pctEl = document.getElementById('consistencyPercent');
+        const daysEl = document.getElementById('consistencyDays');
+        const ringEl = document.getElementById('consistencyRing');
 
-        if (!periodData || periodData.length < 1) {
-            msgEl.innerText = 'Per mažai dienų analizei. Pridėkite šiandienos suvalgytą maistą.';
-            return;
+        if (pctEl) pctEl.innerText = `${pct}%`;
+        if (daysEl) daysEl.innerText = `${greenDays} iš ${totalDays} dienų`;
+        if (ringEl) {
+            ringEl.style.background = `conic-gradient(var(--success) ${pct}%, rgba(255,255,255,0.1) 0%)`;
         }
-
-        let totalKcal = 0, totalP = 0, totalF = 0, totalC = 0;
-        let successfulDays = 0;
-
-        const p = this.data.profile;
-
-        periodData.forEach(d => {
-            totalKcal += d.totalKcal || 0;
-            totalP += d.totalProtein || 0;
-            totalF += d.totalFat || 0;
-            totalC += d.totalCarbs || 0;
-
-            const targetKcal = p.eatBackCalories !== false ? d.tdee + (d.trainingKcal || 0) : d.tdee;
-            if ((d.totalKcal || 0) <= targetKcal + 50) successfulDays++;
-        });
-
-        const len = periodData.length;
-        const avgKcal = totalKcal / len;
-        const avgP = totalP / len;
-
-        const targetP = p.macros?.protein || (p.weight * 2.0) || 100;
-        const consistency = Math.round((successfulDays / len) * 100);
-
-        let message = "";
-
-        if (consistency >= 80) {
-            message += `Puikus darbas! Jums pavyko išlaikyti deficitą net ${consistency}% dienų. Tęskite taip ir toliau! `;
-        } else if (consistency >= 50) {
-            message += `Nebloga savaitė, pavyko pasiekti tikslą ${consistency}% dienų. Pabandykite planuoti bent vieną dieną į priekį. `;
-        } else {
-            message += `Šią savaitę buvo kiek sunkiau laikytis normos. Viskas gerai, pradėkime nuo mažų žingsnių! `;
-        }
-
-        if (avgP < targetP * 0.8) {
-            message += `Pastebėjau, kad trūksta baltymų (vidurkis ${Math.round(avgP)}g iš ${Math.round(targetP)}g). Pabandykite įtraukti daugiau kiaušinių, varškės ar liesos mėsos.`;
-        } else {
-            message += `Baltymų suvartojimas puikus, tai padės išlaikyti raumenų masę!`;
-        }
-
-        msgEl.innerText = message;
     },
 
-    async runDeepAnalysis() {
-        this.showModal('deepAnalysisModal');
-        const contentEl = document.getElementById('deepAnalysisContent');
-        if (!contentEl) return;
+    renderCaloriesChart(periodData) {
+        if (!window.Chart) return;
+        const ctx = document.getElementById('caloriesChart');
+        if (!ctx) return;
 
-        const p = this.data.profile;
-        const hasApiKey = p.geminiApiKey && p.geminiApiKey.trim().length > 5;
-
-        if (!hasApiKey) {
-            contentEl.innerHTML = '<div style="color:var(--text-muted); text-align:center;">Norėdami naudotis gilia analizės funkcija, įveskite API raktą Profilio skiltyje.</div>';
-            return;
+        if (this.caloriesChartInstance) {
+            this.caloriesChartInstance.destroy();
+            this.caloriesChartInstance = null;
         }
 
-        contentEl.innerHTML = `<div class="text-center" style="padding: 30px;"><span class="material-icons-round" style="animation: spin 2s linear infinite; font-size:32px; color:var(--primary); margin-bottom: 10px;">sync</span><br><div style="color:var(--text-muted);">Atliekamas išsamus auditas (7 d.)...</div></div>`;
+        if (!periodData || periodData.length === 0) return;
 
-        try {
-            // Sujungiame istorijos dienas su šiandienos duomenimis
-            let allDays = [];
-            if (this.data.history && this.data.history.length > 0) {
-                allDays = [...this.data.history];
-            }
-            if (this.data.consumedToday && this.data.consumedToday.items && this.data.consumedToday.items.length > 0) {
-                allDays.push(this.data.consumedToday);
-            }
+        const labels = periodData.map(r => r.date ? r.date.substring(5) : '');
+        const kcalData = periodData.map(r => Math.round(r.totalKcal || 0));
+        const targetData = periodData.map(r => Math.round(r.tdee || this.data.profile.tdee || 0));
+        const barColors = periodData.map((r, idx) => {
+            const target = targetData[idx];
+            return (target > 0 && kcalData[idx] > target + 50)
+                ? 'rgba(248, 81, 73, 0.78)'
+                : 'rgba(88, 166, 255, 0.78)';
+        });
 
-            // Paimame tik paskutines 7 dienas iš visų turimų
-            const recentDays = allDays.slice(-7);
-
-            if (recentDays.length === 0) {
-                contentEl.innerHTML = 'Nėra duomenų analizei. Pridėkite šiandien suvalgytą maistą.';
-                return;
-            }
-
-            const historyLog = recentDays.map(dayData => {
-                // Skirtingai nei 'logs', istorijoje ir šiandienoje patiekalų masyvas vadinasi 'items'
-                const meals = dayData.items ? dayData.items.map(m => {
-                    let laikasStr = "Nenurodyta";
-                    if (m.timestamp) {
-                        if (typeof m.timestamp === 'string' && m.timestamp.includes(':')) {
-                            // Jau suformatuotas kaip "14:30"
-                            laikasStr = m.timestamp;
-                        } else {
-                            const d = new Date(m.timestamp);
-                            if (!isNaN(d.getTime())) {
-                                laikasStr = d.toLocaleTimeString('lt-LT', {hour: '2-digit', minute:'2-digit'});
-                            }
+        this.caloriesChartInstance = new Chart(ctx, {
+            type: 'bar',
+            data: {
+                labels: labels,
+                datasets: [
+                    {
+                        type: 'bar',
+                        label: 'Suvartota (kcal)',
+                        data: kcalData,
+                        backgroundColor: barColors,
+                        borderRadius: 6,
+                        maxBarThickness: 28
+                    },
+                    {
+                        type: 'line',
+                        label: 'Norma',
+                        data: targetData,
+                        borderColor: '#3fb950',
+                        borderWidth: 2,
+                        borderDash: [5, 4],
+                        pointRadius: 0,
+                        fill: false,
+                        tension: 0.2
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: {
+                    legend: {
+                        position: 'top',
+                        labels: {
+                            color: '#8b949e',
+                            font: { size: 10, family: "'Outfit', sans-serif" },
+                            boxWidth: 12,
+                            padding: 8
                         }
                     }
-                    return {
-                        laikas: laikasStr,
-                        pavadinimas: m.name || "Nežinoma",
-                        kcal: Math.round(m.kcal || 0),
-                        baltymai: Math.round(m.protein || 0),
-                        riebalai: Math.round(m.fat || 0),
-                        angliavandeniai: Math.round(m.carbs || 0)
-                    };
-                }) : [];
-
-                return {
-                    data: dayData.date || new Date().toISOString().split('T')[0],
-                    suvartota_kcal: Math.round(dayData.totalKcal || 0),
-                    norma_kcal: Math.round(p.eatBackCalories !== false ? (dayData.tdee || p.tdee) + (dayData.trainingKcal || 0) : (dayData.tdee || p.tdee)),
-                    svoris_kg: dayData.weight || "Neregistruota",
-                    patiekalai: meals
-                };
-            });
-
-            const promptText = `Esate profesionalus, atidus ir draugiškas mitybos analitikas. Vartotojas prašo gilios (deep) mitybos audito išvados už paskutines 7 dienas.
-            
-Vartotojo profilis:
-- Tikslinė norma: ${p.tdee} kcal (plius sportas: ${p.eatBackCalories !== false ? 'Taip' : 'Ne'})
-- Lytis: ${p.gender === 'male' ? 'Vyras' : 'Moteris'}
-- Ūgis/Svoris: ${p.height} cm / ${p.weight} kg
-
-Istorija (kartu su konkrečiais patiekalais ir jų valgymo laiku):
-${JSON.stringify(historyLog, null, 2)}
-
-Užduotis:
-Parašykite išsamią, bet lengvai skaitomą analizę. Įvertinkite:
-1. Valgymo laikus (ar neprisivalgoma vėlai vakare, ar yra reguliarumas).
-2. Produktų pasirinkimą ir makroelementų balansą.
-3. Ką vartotojas daro gerai (pagirkite).
-4. Konkrečius 2-3 patarimus, ką būtų galima pagerinti (pvz. pridėti daržovių prie pietų, mažinti angliavandenius vakare).
-
-Formatas: Grąžinkite tik HTML kodą (naudokite <h3>, <p>, <ul>, <li>, <strong>). JOKIO Markdown teksto ar \`\`\`html žymų, tiesiog grynas HTML. Rašykite šiltai, lyg kalbėtumėte su žmogumi. Nesisveikinkite su "Sveiki" ar "Žinutė:".`;
-
-            let responseText = await this.callGeminiAPI(promptText);
-            
-            // Remove markdown code blocks if gemini puts them
-            responseText = responseText.replace(/```html/gi, '').replace(/```/g, '').trim();
-
-            contentEl.innerHTML = responseText;
-        } catch (err) {
-            console.error("Deep analysis error:", err);
-            contentEl.innerHTML = `<div style="color:var(--danger); text-align:center;">Nepavyko atlikti analizės.<br><small>${err.message}</small></div>`;
-        }
+                },
+                scales: {
+                    x: {
+                        ticks: { color: '#8b949e', font: { size: 10, family: "'Outfit', sans-serif" } },
+                        grid: { display: false }
+                    },
+                    y: {
+                        beginAtZero: true,
+                        ticks: { color: '#8b949e', font: { size: 10, family: "'Outfit', sans-serif" } },
+                        grid: { color: 'rgba(255,255,255,0.04)' }
+                    }
+                }
+            }
+        });
     },
 
-
     renderHistoryChart(periodData) {
-        if (!window.Chart) return; // Jei Chart.js dar neužsikrovė
+        if (!window.Chart) return;
         const ctx = document.getElementById('historyChart');
         if (!ctx) return;
 
         if (this.chartInstance) {
             this.chartInstance.destroy();
+            this.chartInstance = null;
         }
 
         if (!periodData || periodData.length === 0) return;
 
-        const labels = periodData.map(r => r.date ? r.date.substring(5) : ""); // pvz: "03-01"
+        const labels = periodData.map(r => r.date ? r.date.substring(5) : '');
         const weightData = periodData.map(r => r.weight || null);
 
-        // Apskaičiuojame tendencijos (slenkančio vidurkio) kreivę (iki 3 paskutinių matavimų)
         const trendData = [];
         let validWeightsArray = [];
         for (let i = 0; i < weightData.length; i++) {
-            if (weightData[i] !== null) {
-                validWeightsArray.push(weightData[i]);
-            }
+            if (weightData[i] !== null) validWeightsArray.push(weightData[i]);
             if (validWeightsArray.length === 0) {
                 trendData.push(null);
             } else {
@@ -1632,12 +2184,10 @@ Formatas: Grąžinkite tik HTML kodą (naudokite <h3>, <p>, <ul>, <li>, <strong>
             }
         }
 
-        // Apskaičiuojame svorio min ir max rėžius, kad ašis nebūtų nuo 0
         const validWeights = weightData.filter(w => w !== null && w > 0);
         let minWeight = Math.min(...validWeights) - 1.5;
         let maxWeight = Math.max(...validWeights) + 1.5;
 
-        // Jei kažkodėl nėra svorio duomenų arba jie lygūs begalybei
         if (!isFinite(minWeight) || !isFinite(maxWeight)) {
             minWeight = 50;
             maxWeight = 100;
@@ -1653,7 +2203,7 @@ Formatas: Grąžinkite tik HTML kodą (naudokite <h3>, <p>, <ul>, <li>, <strong>
                         data: weightData,
                         borderColor: '#a371f7',
                         backgroundColor: '#a371f7',
-                        tension: 0.4,
+                        tension: 0.35,
                         pointRadius: 5,
                         pointHoverRadius: 7,
                         pointBackgroundColor: '#a371f7',
@@ -1678,10 +2228,7 @@ Formatas: Grąžinkite tik HTML kodą (naudokite <h3>, <p>, <ul>, <li>, <strong>
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
-                interaction: {
-                    mode: 'index',
-                    intersect: false,
-                },
+                interaction: { mode: 'index', intersect: false },
                 plugins: {
                     legend: {
                         position: 'top',
@@ -1704,81 +2251,243 @@ Formatas: Grąžinkite tik HTML kodą (naudokite <h3>, <p>, <ul>, <li>, <strong>
                         min: minWeight,
                         max: maxWeight,
                         ticks: { color: '#a371f7', font: { size: 10, family: "'Outfit', sans-serif" }, stepSize: 0.5 },
-                        grid: { color: 'rgba(255,255,255,0.03)' },
-                        title: { display: true, text: 'Svoris (kg)', color: '#a371f7', font: { size: 10, family: "'Outfit', sans-serif" } }
+                        grid: { color: 'rgba(255,255,255,0.03)' }
                     }
                 }
             }
         });
     },
 
-    // --- AI Asistentas: Ką suvalgyti? ---
-    lastAiGeneratedMeal: null,
+    refreshAiInsights() {
+        this.lastInsightsKey = null;
+        const allDays = this.getCombinedDaysForProgress().filter(d => (d.totalKcal || 0) > 0);
+        this.analyzeWeeklyInsights(allDays.slice(-this.historyTimeframe));
+    },
 
-    generateMealSuggestion() {
+    async analyzeWeeklyInsights(periodData) {
+        const msgEl = document.getElementById('aiCoachMessage');
+        if (!msgEl) return;
+
+        if (!periodData || periodData.length < 1) {
+            msgEl.innerText = 'Trūksta duomenų analizei. Pridėkite šiandienos suvalgytą maistą.';
+            return;
+        }
+
         const p = this.data.profile;
-        if (!p || !p.weight) return alert("Pirmiausia užpildykite profilį!");
-
-        const c = this.data.consumedToday;
-        const targetKcal = p.eatBackCalories !== false ? p.tdee + (c.trainingKcal || 0) : p.tdee;
-        const remainingKcal = targetKcal - c.totalKcal;
-
         const hasApiKey = p.geminiApiKey && p.geminiApiKey.trim().length > 5;
 
         if (!hasApiKey) {
-            // Atsarginis taisyklinis režimas (Fallback)
+            this.renderRuleBasedWeeklyInsights(periodData);
+            return;
+        }
+
+        const cacheKey = `${this.historyTimeframe}_${periodData.length}_${Math.round(periodData[periodData.length - 1].totalKcal || 0)}`;
+        if (this.lastInsightsKey === cacheKey) return;
+        this.lastInsightsKey = cacheKey;
+
+        msgEl.innerHTML = `<span style="color:var(--primary); display:flex; align-items:center; gap:5px;"><span class="material-icons-round" style="animation: spin 2s linear infinite; font-size:16px;">sync</span> Analizuojama...</span>`;
+
+        const historyLog = periodData.map(d => ({
+            data: d.date,
+            suvartota_kcal: Math.round(d.totalKcal || 0),
+            norma_kcal: Math.round(d.tdee || p.tdee || 0),
+            baltymai: Math.round(d.totalProtein || 0),
+            riebalai: Math.round(d.totalFat || 0),
+            angliavandeniai: Math.round(d.totalCarbs || 0),
+            skaidulos: Math.round(d.totalFiber || 0),
+            svoris_kg: d.weight || 'Neregistruota'
+        }));
+
+        const promptText = `Esate draugiškas mitybos patarėjas. Išanalizuokite vartotojo paskutinių ${this.historyTimeframe} d. mitybos ir svorio duomenis (vartotojas nesportuoja, orientuojasi tik į mitybą):
+Vartotojo profilis:
+- Ūgis: ${p.height} cm, Svoris: ${p.weight} kg, Lytis: ${p.gender === 'male' ? 'Vyras' : 'Moteris'}
+- Tikslinė norma: ${p.tdee} kcal (B: ${p.macros.protein}g, R: ${p.macros.fat}g, A: ${p.macros.carbs}g, Skaidulos: ${p.macros.fiber}g)
+
+Istorija:
+${JSON.stringify(historyLog, null, 2)}
+
+Užduotis:
+Parašykite 1 trumpą, asmenišką ir motyvuojančią žinutę (iki 3 sakinių, be pasisveikinimo). Atkreipkite dėmesį į kalorijas, baltymus ir skaidulas. Grąžinkite TIK gryną tekstą lietuvių kalba, be jokio JSON ar Markdown.`;
+
+        try {
+            let responseText = await this.callGeminiAPI(promptText, null, null, false);
+            responseText = responseText.replace(/^(?:\*\*Žinutė:\*\*|\*Žinutė:\*|Žinutė:|Zinute:)\s*/i, '').trim();
+            msgEl.innerText = responseText;
+        } catch (err) {
+            console.error('AI įžvalgų klaida:', err);
+            this.renderRuleBasedWeeklyInsights(periodData);
+        }
+    },
+
+    renderRuleBasedWeeklyInsights(periodData) {
+        const msgEl = document.getElementById('aiCoachMessage');
+        if (!msgEl) return;
+
+        if (!periodData || periodData.length < 1) {
+            msgEl.innerText = 'Per mažai dienų analizei. Pridėkite šiandienos suvalgytą maistą.';
+            return;
+        }
+
+        let totalP = 0, totalFib = 0, successfulDays = 0;
+        const p = this.data.profile;
+
+        periodData.forEach(d => {
+            totalP += d.totalProtein || 0;
+            totalFib += d.totalFiber || 0;
+            const targetKcal = d.tdee || p.tdee || 0;
+            if (targetKcal > 0 && (d.totalKcal || 0) <= targetKcal + 50) successfulDays++;
+        });
+
+        const len = periodData.length;
+        const avgP = totalP / len;
+        const avgFib = totalFib / len;
+        const targetP = p.macros?.protein || 100;
+        const targetFib = p.macros?.fiber || 25;
+        const consistency = Math.round((successfulDays / len) * 100);
+
+        let message = '';
+        if (consistency >= 80) {
+            message += `Puikus darbas – normos laikėtės ${consistency}% dienų! `;
+        } else if (consistency >= 50) {
+            message += `Neblogas laikotarpis (${consistency}% dienų normoje). `;
+        } else {
+            message += `Šiuo laikotarpiu normos laikytis buvo sunkiau – bandykite susiplanuoti dienos valgius iš anksto. `;
+        }
+
+        if (avgP < targetP * 0.8) {
+            message += `Trūksta baltymų (${Math.round(avgP)}g iš ${Math.round(targetP)}g). `;
+        }
+        if (avgFib < targetFib * 0.75) {
+            message += `Skaidulų vidurkis žemokas (${Math.round(avgFib)}g iš ${Math.round(targetFib)}g) – pridėkite daugiau daržovių, uogų ar pilno grūdo produktų.`;
+        } else if (avgP >= targetP * 0.8) {
+            message += `Baltymų ir skaidulų balansas geras!`;
+        }
+
+        msgEl.innerText = message.trim();
+    },
+
+    async runDeepAnalysis() {
+        this.showModal('deepAnalysisModal');
+        const contentEl = document.getElementById('deepAnalysisContent');
+        if (!contentEl) return;
+
+        const p = this.data.profile;
+        const hasApiKey = p.geminiApiKey && p.geminiApiKey.trim().length > 5;
+
+        if (!hasApiKey) {
+            contentEl.innerHTML = '<div style="color:var(--text-muted); text-align:center;">Norėdami naudotis gilia analizės funkcija, įveskite API raktą Profilio skiltyje.</div>';
+            return;
+        }
+
+        contentEl.innerHTML = `<div class="text-center" style="padding: 30px;"><span class="material-icons-round" style="animation: spin 2s linear infinite; font-size:32px; color:var(--primary); margin-bottom: 10px;">sync</span><br><div style="color:var(--text-muted);">Atliekamas išsamus auditas (${this.historyTimeframe} d.)...</div></div>`;
+
+        try {
+            const allDays = this.getCombinedDaysForProgress().filter(d => d.items && d.items.length > 0);
+            const recentDays = allDays.slice(-Math.min(this.historyTimeframe, 14));
+
+            if (recentDays.length === 0) {
+                contentEl.innerHTML = 'Nėra duomenų analizei. Pridėkite šiandien suvalgytą maistą.';
+                return;
+            }
+
+            const historyLog = recentDays.map(dayData => {
+                const meals = (dayData.items || []).map(m => ({
+                    laikas: m.timestamp || 'Nenurodyta',
+                    valgis: this.inferMealSlot(m),
+                    pavadinimas: m.name || 'Nežinoma',
+                    kcal: Math.round(m.kcal || 0),
+                    baltymai: Math.round(m.protein || 0),
+                    riebalai: Math.round(m.fat || 0),
+                    angliavandeniai: Math.round(m.carbs || 0),
+                    skaidulos: Math.round((m.fiber || 0) * 10) / 10
+                }));
+
+                return {
+                    data: dayData.date,
+                    suvartota_kcal: Math.round(dayData.totalKcal || 0),
+                    norma_kcal: Math.round(dayData.tdee || p.tdee || 0),
+                    skaidulos_viso: Math.round((dayData.totalFiber || 0) * 10) / 10,
+                    svoris_kg: dayData.weight || 'Neregistruota',
+                    patiekalai: meals
+                };
+            });
+
+            const promptText = `Esate atidus ir draugiškas mitybos analitikas. Atlikite mitybos auditą už paskutines dienas (vartotojas nesportuoja, svarbiausia mitybos kokybė ir sotumas).
+
+Vartotojo profilis:
+- Tikslinė norma: ${p.tdee} kcal (B: ${p.macros.protein}g, R: ${p.macros.fat}g, A: ${p.macros.carbs}g, Skaidulos: ${p.macros.fiber}g)
+- Lytis: ${p.gender === 'male' ? 'Vyras' : 'Moteris'}, Ūgis/Svoris: ${p.height} cm / ${p.weight} kg
+
+Istorija:
+${JSON.stringify(historyLog, null, 2)}
+
+Įvertinkite:
+1. Kalorijų ir valgymo režimo reguliarumą.
+2. Makroelementus, ypač baltymus ir skaidulas.
+3. Ką vartotojas daro gerai.
+4. 2-3 konkrečius, paprastus patarimus.
+
+Formatas: grąžinkite TIK gryną HTML (<h3>, <p>, <ul>, <li>, <strong>), be Markdown žymų ar pasisveikinimo.`;
+
+            let responseText = await this.callGeminiAPI(promptText, null, null, false);
+            responseText = responseText.replace(/```html/gi, '').replace(/```/g, '').trim();
+            contentEl.innerHTML = responseText;
+        } catch (err) {
+            console.error('Deep analysis error:', err);
+            contentEl.innerHTML = `<div style="color:var(--danger); text-align:center;">Nepavyko atlikti analizės.<br><small>${this.escapeHtml(err.message)}</small></div>`;
+        }
+    },
+
+    // --- AI ASISTENTAS ---
+    generateMealSuggestion() {
+        const p = this.data.profile;
+        if (!p || !p.weight) return this.showToast("Pirmiausia užpildykite profilį!", 'error');
+
+        const dayRec = this.getActiveDayRecord(false) || { totalKcal: 0, totalProtein: 0, totalFat: 0, totalCarbs: 0, totalFiber: 0 };
+        const remainingKcal = (p.tdee || 0) - (dayRec.totalKcal || 0);
+        const hasApiKey = p.geminiApiKey && p.geminiApiKey.trim().length > 5;
+
+        if (!hasApiKey) {
             document.getElementById('aiNoKeyWrapper').classList.remove('hidden');
             document.getElementById('aiActiveWrapper').classList.add('hidden');
 
-            const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
-            const targetP = p.weight * 2.0;
-            const remainingP = targetP - c.totalProtein;
-            const remainingF = (p.weight * 1.0) - c.totalFat;
-
-            let suggestion = "";
+            const remainingP = (p.macros.protein || 100) - (dayRec.totalProtein || 0);
+            const remainingFib = (p.macros.fiber || 25) - (dayRec.totalFiber || 0);
+            let suggestion = '';
 
             if (remainingKcal <= 0) {
-                suggestion = pick([
-                    "<b>Jūsų dienos kalorijų norma jau užpildyta!</b><br>Jei vis dar jaučiate alkį, rekomenduojame išgerti vandens arba suvalgyti lengvų daržovių salotų.",
-                    "<b>Kalorijų tikslas pasiektas!</b><br>Geriausia būtų likti prie vandens ar nesaldintos arbatos. Jei labai norisi ko nors kramtyti – agurkas yra puikus pasirinkimas."
-                ]);
-            } else if (remainingKcal < 200) {
+                suggestion = '<b>Dienos norma jau užpildyta.</b><br>Jei norisi užkąsti – rinkitės vandenį, arbatą arba traškių daržovių (agurką, papriką).';
+            } else if (remainingKcal < 220) {
                 if (remainingP > 15) {
-                    suggestion = `<b>Liko nedaug kalorijų (~${Math.round(remainingKcal)} kcal), bet trūksta baltymų.</b><br>Pasiūlymas: <i>150g liesos varškės arba Skyr jogurto</i>.`;
+                    suggestion = `<b>Liko ~${Math.round(remainingKcal)} kcal, trūksta baltymų.</b><br>Pasiūlymas: <i>150g liesos varškės arba Skyr jogurto</i>.`;
+                } else if (remainingFib > 6) {
+                    suggestion = `<b>Liko ~${Math.round(remainingKcal)} kcal, verta pridėti skaidulų.</b><br>Pasiūlymas: <i>Obuolys su sauja uogų arba kriaušė</i>.`;
                 } else {
-                    suggestion = `<b>Liko visai nedaug (~${Math.round(remainingKcal)} kcal).</b><br>Galite suvalgyti vieną nedidelį vaisių (pvz., obuolį ar mandariną), arba mažą saują uogų.`;
+                    suggestion = `<b>Liko ~${Math.round(remainingKcal)} kcal.</b><br>Tiktų lengvas vaisius arba nedidelis jogurtas.`;
                 }
             } else {
                 if (remainingP > 25) {
-                    suggestion = `<b>Liko tarpinis valgis (~${Math.round(remainingKcal)} kcal), kuriame trūksta baltymų.</b><br>Pasiūlymas: <i>Tuno salotos, kiaušinio omletas, vištienos krūtinėlė arba baltyminis kokteilis</i>.`;
-                } else if (remainingF > 15) {
-                    suggestion = `<b>Liko apie ~${Math.round(remainingKcal)} kcal. Reikia sveikų riebalų.</b><br>Pasiūlymas: <i>Sauja riešutų (~30g) arba pusė avokado su trapučiu</i>.`;
+                    suggestion = `<b>Liko ~${Math.round(remainingKcal)} kcal, trūksta baltymų.</b><br>Pasiūlymas: <i>Vištienos ar tuno salotos, kiaušinių omletas su daržovėmis</i>.`;
                 } else {
-                    suggestion = `<b>Liko dar pakankamai kalorijų užkandžiui (~${Math.round(remainingKcal)} kcal).</b><br>Pasiūlymas: <i>Dubenėlis košės arba pilno grūdo sumuštinis su sūriu/liesa mėsa</i>.`;
+                    suggestion = `<b>Liko ~${Math.round(remainingKcal)} kcal.</b><br>Pasiūlymas: <i>Dubenėlis grikių ar avižų su daržovėmis/uogomis arba pilno grūdo sumuštinis</i>.`;
                 }
             }
 
             document.getElementById('aiFallbackSuggestionText').innerHTML = suggestion;
         } else {
-            // Aktyvus AI režimas
             document.getElementById('aiNoKeyWrapper').classList.add('hidden');
             document.getElementById('aiActiveWrapper').classList.remove('hidden');
             document.getElementById('aiResultCard').classList.add('hidden');
             document.getElementById('aiLoader').classList.add('hidden');
             document.getElementById('aiUserPrompt').value = '';
 
-            // Nustatome valgio tipą pagal laiką
-            const hour = new Date().getHours();
-            const mealSelect = document.getElementById('aiMealType');
-            if (hour < 11) mealSelect.value = 'breakfast';
-            else if (hour >= 11 && hour < 17) mealSelect.value = 'lunch';
-            else mealSelect.value = 'dinner';
+            document.getElementById('aiMealType').value = this.getDefaultMealSlot();
         }
 
         this.showModal('aiSuggestModal');
     },
 
-    async callGeminiAPI(promptText, inlineData = null, onStatusUpdate = null) {
+    async callGeminiAPI(promptText, inlineData = null, onStatusUpdate = null, expectJson = true) {
         const apiKey = this.data.profile.geminiApiKey;
         if (!apiKey) throw new Error("Nerastas API raktas!");
 
@@ -1794,11 +2503,10 @@ Formatas: Grąžinkite tik HTML kodą (naudokite <h3>, <p>, <ul>, <li>, <strong>
                             return methods.includes('generateContent') || m.name.toLowerCase().includes('flash') || m.name.toLowerCase().includes('pro');
                         };
                         const order = ['gemini-3.5-flash', 'gemini-3.1-flash', 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
-                        
                         let available = listData.models
                             .filter(supportsGenerate)
                             .map(m => m.name.replace('models/', ''));
-                        
+
                         available.sort((a, b) => {
                             const idxA = order.findIndex(o => a.toLowerCase().includes(o));
                             const idxB = order.findIndex(o => b.toLowerCase().includes(o));
@@ -1807,7 +2515,6 @@ Formatas: Grąžinkite tik HTML kodą (naudokite <h3>, <p>, <ul>, <li>, <strong>
                             if (idxB === -1) return -1;
                             return idxA - idxB;
                         });
-
                         this.detectedModels = available;
                     }
                 }
@@ -1823,38 +2530,32 @@ Formatas: Grąžinkite tik HTML kodą (naudokite <h3>, <p>, <ul>, <li>, <strong>
         let lastError = null;
 
         for (const modelName of models) {
-            console.log(`Bandoma naudoti modelį: ${modelName}`);
             const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`;
-            
             let attempts = 3;
             let delayMs = 1000;
 
             for (let i = 0; i < attempts; i++) {
                 try {
                     const parts = [{ text: promptText }];
-                    if (inlineData) {
-                        parts.push({ inlineData });
-                    }
+                    if (inlineData) parts.push({ inlineData });
+
+                    const generationConfig = expectJson
+                        ? { responseMimeType: "application/json", temperature: 0.2 }
+                        : { temperature: 0.4 };
 
                     const response = await fetch(url, {
                         method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json'
-                        },
+                        headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
                             contents: [{ parts }],
-                            generationConfig: {
-                                responseMimeType: "application/json",
-                                temperature: 0
-                            }
+                            generationConfig
                         })
                     });
 
                     if (response.status === 503 || response.status === 429) {
                         if (i < attempts - 1) {
-                            const statusMsg = `Modelis ${modelName} užimtas (klaida ${response.status}).<br>Bandoma vėl po ${Math.round(delayMs / 1000)}s...`;
+                            const statusMsg = `Modelis ${modelName} užimtas (${response.status}).<br>Bandoma vėl po ${Math.round(delayMs / 1000)}s...`;
                             if (onStatusUpdate) onStatusUpdate(statusMsg);
-                            console.warn(`Modelis ${modelName} grąžino ${response.status}. Bandome vėl po ${delayMs}ms...`);
                             await new Promise(resolve => setTimeout(resolve, delayMs));
                             delayMs *= 2;
                             continue;
@@ -1865,30 +2566,24 @@ Formatas: Grąžinkite tik HTML kodą (naudokite <h3>, <p>, <ul>, <li>, <strong>
                         let errorMsg = `API status ${response.status}`;
                         try {
                             const errData = await response.json();
-                            if (errData && errData.error && errData.error.message) {
-                                errorMsg += `: ${errData.error.message}`;
-                            }
+                            if (errData?.error?.message) errorMsg += `: ${errData.error.message}`;
                         } catch (_) {}
                         throw new Error(errorMsg);
                     }
 
                     const data = await response.json();
-                    if (!data.candidates || data.candidates.length === 0 || !data.candidates[0].content || !data.candidates[0].content.parts || data.candidates[0].content.parts.length === 0) {
-                        throw new Error("API atsakyme nerasta turinio (candidates).");
-                    }
+                    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+                    if (!text) throw new Error("API atsakyme nerasta turinio.");
 
                     if (this.data.profile.selectedAiModel !== modelName) {
                         this.data.profile.selectedAiModel = modelName;
                         this.saveData();
                     }
 
-                    return data.candidates[0].content.parts[0].text;
-
+                    return text;
                 } catch (err) {
-                    console.warn(`Klaida su modeliu ${modelName}:`, err.message);
                     lastError = err;
-                    const statusMsg = `Modelis ${modelName} nepasiekiamas (klaida).<br>Perjungiamas kitas modelis...`;
-                    if (onStatusUpdate) onStatusUpdate(statusMsg);
+                    if (onStatusUpdate) onStatusUpdate(`Modelis ${modelName} nepasiekiamas.<br>Bandomas kitas modelis...`);
                     break;
                 }
             }
@@ -1899,16 +2594,14 @@ Formatas: Grąžinkite tik HTML kodą (naudokite <h3>, <p>, <ul>, <li>, <strong>
 
     async generateMealSuggestionWithAI() {
         const p = this.data.profile;
-        const apiKey = p.geminiApiKey;
-        if (!apiKey) return alert("Nerastas API raktas!");
+        if (!p.geminiApiKey) return this.showToast("Nerastas API raktas!", 'error');
 
-        const c = this.data.consumedToday;
-        const targetKcal = p.eatBackCalories !== false ? p.tdee + (c.trainingKcal || 0) : p.tdee;
-        const remainingKcal = Math.max(0, targetKcal - c.totalKcal);
-        
-        const remainingP = Math.max(0, p.macros.protein - c.totalProtein);
-        const remainingF = Math.max(0, p.macros.fat - c.totalFat);
-        const remainingC = Math.max(0, p.macros.carbs - c.totalCarbs);
+        const c = this.getActiveDayRecord(false) || { totalKcal: 0, totalProtein: 0, totalFat: 0, totalCarbs: 0, totalFiber: 0 };
+        const remainingKcal = Math.max(0, (p.tdee || 0) - (c.totalKcal || 0));
+        const remainingP = Math.max(0, (p.macros.protein || 0) - (c.totalProtein || 0));
+        const remainingF = Math.max(0, (p.macros.fat || 0) - (c.totalFat || 0));
+        const remainingC = Math.max(0, (p.macros.carbs || 0) - (c.totalCarbs || 0));
+        const remainingFib = Math.max(0, (p.macros.fiber || 0) - (c.totalFiber || 0));
 
         const mealType = document.getElementById('aiMealType').value;
         const userPrompt = document.getElementById('aiUserPrompt').value.trim();
@@ -1918,75 +2611,57 @@ Formatas: Grąžinkite tik HTML kodą (naudokite <h3>, <p>, <ul>, <li>, <strong>
         const generateBtn = document.getElementById('aiGenerateBtn');
 
         loader.classList.remove('hidden');
-        const loaderTextSpan = loader.querySelector('span:last-of-type') || loader.lastChild;
-        if (loaderTextSpan) {
-            loaderTextSpan.innerHTML = "AI kuria receptą pagal jūsų kalorijas...";
-        }
+        const loaderTextSpan = loader.querySelector('span:last-of-type');
+        if (loaderTextSpan) loaderTextSpan.innerHTML = "AI kuria receptą pagal jūsų kalorijas...";
         resultCard.classList.add('hidden');
         generateBtn.disabled = true;
 
-        let mealTypeLt = "užkandį";
-        let targetShare = 0.15;
+        let mealTypeLt = "užkandį", targetShare = 0.15;
         if (mealType === 'breakfast') { mealTypeLt = "pusryčius"; targetShare = 0.30; }
-        else if (mealType === 'lunch') { mealTypeLt = "pietūs"; targetShare = 0.40; }
-        else if (mealType === 'dinner') { mealTypeLt = "vakarienė"; targetShare = 0.25; }
+        else if (mealType === 'lunch') { mealTypeLt = "pietus"; targetShare = 0.40; }
+        else if (mealType === 'dinner') { mealTypeLt = "vakarienę"; targetShare = 0.25; }
 
         let targetVal = remainingKcal * targetShare;
-        if (targetVal < 100) targetVal = remainingKcal;
+        if (targetVal < 120) targetVal = Math.max(150, remainingKcal);
         if (targetVal > 600) targetVal = 450;
 
         let restrictionPrompt = "";
         if (mealType === 'dinner' && p.avoidDairyInEvening) {
-            restrictionPrompt = "GRIEŽTAI NENAUDOK pieno produktų (varškės, jogurto, sūrio, kefyro, pieno ir pan.) šiame patiekale, nes vartotojas jų vengia vakare.";
+            restrictionPrompt = "GRIEŽTAI NENAUDOK pieno produktų (varškės, jogurto, sūrio, kefyro, pieno ir pan.).";
         }
 
         const activeTags = Array.from(document.querySelectorAll('.ai-tag.active')).map(t => t.innerText);
-        let tagsPrompt = "";
-        if (activeTags.length > 0) {
-            tagsPrompt = `\n- Papildomi stiliaus/dietos filtrai, kuriuos privalai atitikti: ${activeTags.join(', ')}.`;
-        }
+        const tagsPrompt = activeTags.length > 0 ? `\n- Papildomi filtrai: ${activeTags.join(', ')}.` : '';
+        const avoidedMealsPrompt = (this.data.recentAiSuggestions?.length > 0)
+            ? `\nNENAUDOK šių neseniai siūlytų patiekalų: ${this.data.recentAiSuggestions.join(', ')}.`
+            : '';
 
-        let avoidedMealsPrompt = "";
-        if (this.data.recentAiSuggestions && this.data.recentAiSuggestions.length > 0) {
-            avoidedMealsPrompt = `\nGRIEŽTAI NENAUDOK šių patiekalų / pavadinimų (vartotojas juos neseniai gavo ir nori įvairovės): ${this.data.recentAiSuggestions.join(', ')}.`;
-        }
-
-        const promptText = `Esate profesionalus mitybos asistentas. Sugeneruokite vieną skanų ir sveiką patiekalą, tinkantį mitybos tipui: "${mealTypeLt}", BŪTINAI panaudojant vartotojo nurodytus pageidavimus ar turimus ingredientus.
-Vartotojo tikslas ir dienos kalorijų biudžetas:
-- Šiam valgiui skirta kalorijų: ~${Math.round(targetVal)} kcal.
-- Vartotojo visai likusiai dienai liko: ${Math.round(remainingKcal)} kcal (Baltymai: ${Math.round(remainingP)}g, Riebalai: ${Math.round(remainingF)}g, Angliavandeniai: ${Math.round(remainingC)}g).
-- Papildomas vartotojo pageidavimas ar šaldytuvo turinys (PRIVALOMA panaudoti): "${userPrompt ? userPrompt : "nėra"}".${tagsPrompt}${avoidedMealsPrompt}
+        const promptText = `Esate profesionalus mitybos asistentas. Sugeneruokite vieną skanų patiekalą (${mealTypeLt}).
+Biudžetas:
+- Šiam valgiui skirta ~${Math.round(targetVal)} kcal.
+- Likusiai dienai liko: ${Math.round(remainingKcal)} kcal (B: ${Math.round(remainingP)}g, R: ${Math.round(remainingF)}g, A: ${Math.round(remainingC)}g, Skaidulos: ${Math.round(remainingFib)}g).
+- Vartotojo pageidavimas / ingredientai: "${userPrompt || 'nėra'}".${tagsPrompt}${avoidedMealsPrompt}
 ${restrictionPrompt}
 
-Reikalavimai:
-1. Recepto pavadinimas turi būti trumpas, aiškus, lietuvių kalba (pvz. "Kepta vištiena su cukinija").
-2. Recepto ingredientai ir trumpas paruošimo būdas (2-3 žingsniai) turi būti pateikti lietuviškai, aiškiai su gramais (pvz. "150g vištienos krūtinėlė, 100g cukinija...").
-3. Apskaičiuokite maistinę vertę. Ji privalo būti labai tiksli. Kcal turi būti arti ~${Math.round(targetVal)} kcal.
-4. Atsakymą pateikite išskirtinai tik kaip JSON formatą. Nenaudokite markdown pakuotės (jokių \`\`\`json ar \`\`\`).
-5. GRIEŽTAI atsižvelkite į vartotojo nurodytus ingredientus ar pageidavimus: jeigu vartotojas įrašė kokius nors ingredientus (pvz., "kiaušiniai", "tunas"), patiekale būtinai PRIVALO būti panaudoti šie ingredientai. Jeigu nurodė dietą/stilių, patiekalas PRIVALO tai atitikti.
-
-JSON schema:
+Grąžinkite TIK JSON:
 {
   "name": "Patiekalo pavadinimas",
-  "ingredients": "Sąrašas ingredientų ir gaminimo eiga",
+  "ingredients": "Ingredientai su gramais ir trumpa eiga",
   "kcal": 350,
   "protein": 25,
   "fat": 10,
   "carbs": 40,
-  "fiber": 5
+  "fiber": 6
 }`;
 
         try {
             const responseText = await this.callGeminiAPI(promptText, null, (msg) => {
                 if (loaderTextSpan) loaderTextSpan.innerHTML = msg;
-            });
+            }, true);
             const parsed = JSON.parse(responseText);
+            if (!parsed.name || parsed.kcal === undefined) throw new Error("JSON formatas neteisingas.");
 
-            if (!parsed.name || !parsed.kcal) {
-                throw new Error("JSON formatas neteisingas.");
-            }
-
-            this.lastAiGeneratedMeal = parsed;
+            this.lastAiGeneratedMeal = { ...parsed, mealType };
 
             document.getElementById('aiGeneratedName').innerText = parsed.name;
             document.getElementById('aiKcalVal').innerText = Math.round(parsed.kcal);
@@ -1994,20 +2669,17 @@ JSON schema:
             document.getElementById('aiFatVal').innerText = `${Math.round(parsed.fat || 0)}g`;
             document.getElementById('aiCarbsVal').innerText = `${Math.round(parsed.carbs || 0)}g`;
             document.getElementById('aiFiberVal').innerText = `${Math.round(parsed.fiber || 0)}g`;
-            document.getElementById('aiGeneratedIngredients').innerHTML = parsed.ingredients;
+            document.getElementById('aiGeneratedIngredients').innerText = parsed.ingredients;
 
             loader.classList.add('hidden');
             resultCard.classList.remove('hidden');
-
         } catch (err) {
             console.error(err);
-            alert(`Klaida kreipiantis į AI arba apdorojant atsakymą.\n\nDetalės: ${err.message}\n\nPatikrinkite savo API raktą ir interneto ryšį!`);
+            this.showToast(`AI klaida: ${err.message}`, 'error');
             loader.classList.add('hidden');
         } finally {
             generateBtn.disabled = false;
-            if (loaderTextSpan) {
-                loaderTextSpan.innerHTML = "AI kuria receptą pagal jūsų kalorijas...";
-            }
+            if (loaderTextSpan) loaderTextSpan.innerHTML = "AI kuria receptą pagal jūsų kalorijas...";
         }
     },
 
@@ -2015,36 +2687,30 @@ JSON schema:
         const meal = this.lastAiGeneratedMeal;
         if (!meal) return;
 
-        const cT = this.data.consumedToday;
-
+        const dayRec = this.getActiveDayRecord(true);
         const consumed = {
             id: Date.now() + Math.floor(Math.random() * 100),
             timestamp: new Date().toLocaleTimeString('lt-LT', { hour: '2-digit', minute: '2-digit' }),
+            mealType: meal.mealType || this.getDefaultMealSlot(),
             name: `AI: ${meal.name}`,
             weight: 300,
-            displayAmount: `1 porcija`,
+            displayAmount: '1 porcija',
             type: 'meal',
-            kcal: meal.kcal,
+            kcal: meal.kcal || 0,
             protein: meal.protein || 0,
             fat: meal.fat || 0,
             carbs: meal.carbs || 0,
             fiber: meal.fiber || 0
         };
 
-        cT.items.push(consumed);
-        cT.totalKcal += consumed.kcal;
-        cT.totalProtein += consumed.protein;
-        cT.totalFat += consumed.fat;
-        cT.totalCarbs += consumed.carbs;
-        cT.totalFiber += consumed.fiber;
+        if (!dayRec.items) dayRec.items = [];
+        dayRec.items.push(consumed);
+        this.recalculateDayTotals(dayRec);
 
-        // Pridėti prie neseniai siūlytų patiekalų įvairovei išlaikyti
         if (!this.data.recentAiSuggestions) this.data.recentAiSuggestions = [];
         if (!this.data.recentAiSuggestions.includes(meal.name)) {
             this.data.recentAiSuggestions.push(meal.name);
-            if (this.data.recentAiSuggestions.length > 5) {
-                this.data.recentAiSuggestions.shift();
-            }
+            if (this.data.recentAiSuggestions.length > 5) this.data.recentAiSuggestions.shift();
         }
 
         this.saveData();
@@ -2053,26 +2719,18 @@ JSON schema:
 
         this.lastAiGeneratedMeal = null;
         this.closeModal('aiSuggestModal');
-
-        alert(`Patiekalas "${consumed.name}" sėkmingai įtrauktas į suvestinę!`);
+        this.showToast(`Pridėta: ${consumed.name} (+${Math.round(consumed.kcal)} kcal)`);
     },
 
-    // --- AI Maisto Atpažinimas iš Nuotraukos ---
-    currentPhotoBase64: null,
-    currentPhotoMimeType: null,
-
+    // --- AI MAISTO ATPAŽINIMAS IŠ NUOTRAUKOS ---
     openPhotoRecognitionModal() {
         const p = this.data.profile;
         const hasApiKey = p.geminiApiKey && p.geminiApiKey.trim().length > 5;
 
-        if (!hasApiKey) {
-            document.getElementById('aiPhotoNoKeyWrapper').classList.remove('hidden');
-            document.getElementById('aiPhotoActiveWrapper').classList.add('hidden');
-        } else {
-            document.getElementById('aiPhotoNoKeyWrapper').classList.add('hidden');
-            document.getElementById('aiPhotoActiveWrapper').classList.remove('hidden');
-            this.resetPhotoUpload(null);
-        }
+        document.getElementById('aiPhotoNoKeyWrapper').classList.toggle('hidden', hasApiKey);
+        document.getElementById('aiPhotoActiveWrapper').classList.toggle('hidden', !hasApiKey);
+        if (hasApiKey) this.resetPhotoUpload(null);
+
         this.showModal('aiPhotoRecognitionModal');
     },
 
@@ -2086,8 +2744,7 @@ JSON schema:
             document.getElementById('aiPhotoPreviewWrapper').classList.remove('hidden');
             document.getElementById('aiPhotoUploadArea').classList.add('hidden');
             document.getElementById('aiPhotoAnalyzeBtn').classList.remove('hidden');
-            const hintArea = document.getElementById('aiPhotoHintArea');
-            if (hintArea) hintArea.classList.remove('hidden');
+            document.getElementById('aiPhotoHintArea')?.classList.remove('hidden');
 
             this.currentPhotoBase64 = e.target.result.split(',')[1];
             this.currentPhotoMimeType = file.type;
@@ -2100,29 +2757,26 @@ JSON schema:
             event.stopPropagation();
             event.preventDefault();
         }
-        this.detectedModels = null;
         document.getElementById('aiPhotoPreviewWrapper').classList.add('hidden');
         document.getElementById('aiPhotoUploadArea').classList.remove('hidden');
         document.getElementById('aiPhotoAnalyzeBtn').classList.add('hidden');
         document.getElementById('aiPhotoResultCard').classList.add('hidden');
-        const hintArea = document.getElementById('aiPhotoHintArea');
-        if (hintArea) hintArea.classList.add('hidden');
+        document.getElementById('aiPhotoHintArea')?.classList.add('hidden');
         const hintInput = document.getElementById('aiPhotoHintInput');
         if (hintInput) hintInput.value = '';
-        
+
         const inputCam = document.getElementById('aiPhotoFileInputCamera');
         const inputGal = document.getElementById('aiPhotoFileInputGallery');
         if (inputCam) inputCam.value = '';
         if (inputGal) inputGal.value = '';
-        
+
         this.currentPhotoBase64 = null;
         this.currentPhotoMimeType = null;
     },
 
     async analyzeFoodPhoto() {
-        const apiKey = this.data.profile.geminiApiKey;
-        if (!apiKey) return alert("Nerastas API raktas!");
-        if (!this.currentPhotoBase64) return alert("Pirmiausia pasirinkite nuotrauką!");
+        if (!this.data.profile.geminiApiKey) return this.showToast("Nerastas API raktas!", 'error');
+        if (!this.currentPhotoBase64) return this.showToast("Pirmiausia pasirinkite nuotrauką!", 'error');
 
         const loader = document.getElementById('aiPhotoLoader');
         const resultCard = document.getElementById('aiPhotoResultCard');
@@ -2133,23 +2787,13 @@ JSON schema:
         resultCard.classList.add('hidden');
         analyzeBtn.disabled = true;
 
-        const hintInput = document.getElementById('aiPhotoHintInput');
-        const hint = hintInput ? hintInput.value.trim() : '';
-
-        let promptText = `Esate profesionalus mitybos asistentas. Išanalizuokite šią maisto nuotrauką.
-Identifikuokite patiekalą, įvertinkite jo apytikslį svorį bei sudedamąsias dalis.
-Apskaičiuokite maistinę vertę: kalorijas (kcal), baltymus (g), riebalus (g), angliavandenius (g) bei skaidulas (g).`;
-
-        if (hint) {
-            promptText += `\nPapildomi vartotojo patikslinimai/kontekstas (būtina tiksliai atsižvelgti į nurodytus svorius ar sudedamąsias dalis): "${hint}".`;
-        }
-
-        promptText += `\nAtsakymą pateikite išskirtinai tik kaip JSON formatą. Nenaudokite markdown pakuotės (jokių \`\`\`json ar \`\`\`).
-
-JSON schema:
+        const hint = document.getElementById('aiPhotoHintInput')?.value.trim() || '';
+        let promptText = `Esate profesionalus mitybos asistentas. Išanalizuokite šią maisto nuotrauką. Identifikuokite patiekalą, apytikslį svorį, sudedamąsias dalis ir maistinę vertę (kcal, baltymai, riebalai, angliavandeniai, skaidulos).`;
+        if (hint) promptText += `\nVartotojo patikslinimai: "${hint}".`;
+        promptText += `\nGrąžinkite TIK JSON:
 {
-  "name": "Identifikuotas patiekalo pavadinimas",
-  "ingredients": "Apytikslis ingredientų sąrašas su gramais (pvz. '150g kepta lašiša, 100g virti ryžiai, 50g agurkas')",
+  "name": "Patiekalo pavadinimas",
+  "ingredients": "Apytiksliai ingredientai su gramais",
   "kcal": 450,
   "protein": 35,
   "fat": 15,
@@ -2158,20 +2802,13 @@ JSON schema:
 }`;
 
         try {
-            const loaderTextSpan = loader.querySelector('span:last-of-type') || loader.lastChild;
-            const inlineData = {
-                mimeType: this.currentPhotoMimeType,
-                data: this.currentPhotoBase64
-            };
-
+            const loaderTextSpan = loader.querySelector('span:last-of-type');
+            const inlineData = { mimeType: this.currentPhotoMimeType, data: this.currentPhotoBase64 };
             const responseText = await this.callGeminiAPI(promptText, inlineData, (msg) => {
                 if (loaderTextSpan) loaderTextSpan.innerHTML = msg;
-            });
+            }, true);
             const parsed = JSON.parse(responseText);
-
-            if (!parsed.name || !parsed.kcal) {
-                throw new Error("JSON formatas neteisingas.");
-            }
+            if (!parsed.name || parsed.kcal === undefined) throw new Error("JSON formatas neteisingas.");
 
             document.getElementById('aiPhotoMealName').value = parsed.name;
             document.getElementById('aiPhotoKcalVal').value = Math.round(parsed.kcal);
@@ -2179,126 +2816,89 @@ JSON schema:
             document.getElementById('aiPhotoFatVal').value = Math.round(parsed.fat || 0);
             document.getElementById('aiPhotoCarbsVal').value = Math.round(parsed.carbs || 0);
             document.getElementById('aiPhotoFiberVal').value = Math.round(parsed.fiber || 0);
-            document.getElementById('aiPhotoIngredients').value = parsed.ingredients;
+            document.getElementById('aiPhotoIngredients').value = parsed.ingredients || '';
 
             loader.classList.add('hidden');
             resultCard.classList.remove('hidden');
             analyzeBtn.classList.add('hidden');
             previewWrapper.classList.add('hidden');
-
         } catch (err) {
             console.error(err);
-            alert(`Klaida analizuojant nuotrauką.\n\nDetalės: ${err.message}\n\nPatikrinkite interneto ryšį ir įkelto failo formatą.`);
+            this.showToast(`Nuotraukos analizės klaida: ${err.message}`, 'error');
             loader.classList.add('hidden');
         } finally {
             analyzeBtn.disabled = false;
-            const loaderTextSpan = loader.querySelector('span:last-of-type') || loader.lastChild;
-            if (loaderTextSpan) {
-                loaderTextSpan.innerHTML = "AI analizuoja nuotraukoje esantį maistą...";
-            }
+            const loaderTextSpan = loader.querySelector('span:last-of-type');
+            if (loaderTextSpan) loaderTextSpan.innerHTML = "AI analizuoja nuotraukoje esantį maistą...";
         }
     },
 
     addPhotoMealToLog() {
-        const nameInput = document.getElementById('aiPhotoMealName');
-        const kcalInput = document.getElementById('aiPhotoKcalVal');
-        const proteinInput = document.getElementById('aiPhotoProteinVal');
-        const fatInput = document.getElementById('aiPhotoFatVal');
-        const carbsInput = document.getElementById('aiPhotoCarbsVal');
-        const fiberInput = document.getElementById('aiPhotoFiberVal');
-        const ingredientsInput = document.getElementById('aiPhotoIngredients');
+        const name = document.getElementById('aiPhotoMealName').value.trim() || "Patiekalas iš nuotraukos";
+        const kcal = parseFloat(document.getElementById('aiPhotoKcalVal').value) || 0;
+        const protein = parseFloat(document.getElementById('aiPhotoProteinVal').value) || 0;
+        const fat = parseFloat(document.getElementById('aiPhotoFatVal').value) || 0;
+        const carbs = parseFloat(document.getElementById('aiPhotoCarbsVal').value) || 0;
+        const fiber = parseFloat(document.getElementById('aiPhotoFiberVal').value) || 0;
+        const ingredients = document.getElementById('aiPhotoIngredients').value.trim() || "";
 
-        const name = nameInput.value.trim() || "Nenustatytas patiekalas iš nuotraukos";
-        const kcal = parseFloat(kcalInput.value) || 0;
-        const protein = parseFloat(proteinInput.value) || 0;
-        const fat = parseFloat(fatInput.value) || 0;
-        const carbs = parseFloat(carbsInput.value) || 0;
-        const fiber = parseFloat(fiberInput.value) || 0;
-        const ingredients = ingredientsInput.value.trim() || "";
-
-        const cT = this.data.consumedToday;
-
+        const dayRec = this.getActiveDayRecord(true);
         const consumed = {
             id: Date.now() + Math.floor(Math.random() * 100),
             timestamp: new Date().toLocaleTimeString('lt-LT', { hour: '2-digit', minute: '2-digit' }),
+            mealType: this.getDefaultMealSlot(),
             name: `Foto: ${name}`,
             weight: 1,
-            displayAmount: `1 porcija`,
+            displayAmount: '1 porcija',
             type: 'meal',
-            kcal: kcal,
-            protein: protein,
-            fat: fat,
-            carbs: carbs,
-            fiber: fiber,
+            kcal, protein, fat, carbs, fiber,
             notes: ingredients
         };
 
-        cT.items.push(consumed);
-        cT.totalKcal += consumed.kcal;
-        cT.totalProtein += consumed.protein;
-        cT.totalFat += consumed.fat;
-        cT.totalCarbs += consumed.carbs;
-        cT.totalFiber += consumed.fiber;
+        if (!dayRec.items) dayRec.items = [];
+        dayRec.items.push(consumed);
+        this.recalculateDayTotals(dayRec);
 
         this.saveData();
         this.updateSummaryUI();
         this.renderTodayMeals();
-
         this.closeModal('aiPhotoRecognitionModal');
-        alert(`Patiekalas "${consumed.name}" sėkmingai įtrauktas į suvestinę!`);
+        this.showToast(`Pridėta: ${consumed.name} (+${Math.round(kcal)} kcal)`);
     },
 
     async recalculatePhotoMacros() {
-        const apiKey = this.data.profile.geminiApiKey;
-        if (!apiKey) return alert("Nerastas API raktas!");
-        
-        const ingredientsInput = document.getElementById('aiPhotoIngredients');
-        const ingredientsText = ingredientsInput.value.trim();
-        if (!ingredientsText) return alert("Ingredientų sąrašas tuščias!");
+        if (!this.data.profile.geminiApiKey) return this.showToast("Nerastas API raktas!", 'error');
+        const ingredientsText = document.getElementById('aiPhotoIngredients').value.trim();
+        if (!ingredientsText) return this.showToast("Ingredientų sąrašas tuščias!", 'error');
 
         const btn = document.getElementById('aiPhotoRecalculateBtn');
         const originalText = btn.innerHTML;
         btn.disabled = true;
         btn.innerHTML = `<span class="material-icons-round" style="animation: spin 2s linear infinite; font-size: 16px;">sync</span> Perskaičiuojama...`;
 
-        const promptText = `Esate profesionalus mitybos asistentas. Apskaičiuokite maistinę vertę (vienai porcijai) pagal šį ingredientų sąrašą:
-"${ingredientsText}"
-
-Apskaičiuokite kalorijas (kcal), baltymus (g), riebalus (g), angliavandenius (g) bei skaidulas (g).
-Atsakymą pateikite išskirtinai tik kaip JSON formatą. Nenaudokite markdown pakuotės (jokių \`\`\`json ar \`\`\`).
-
-JSON schema:
-{
-  "kcal": 350,
-  "protein": 25,
-  "fat": 10,
-  "carbs": 40,
-  "fiber": 5
-}`;
+        const promptText = `Apskaičiuokite maistinę vertę (1 porcijai) pagal ingredientus: "${ingredientsText}". Grąžinkite TIK JSON:
+{ "kcal": 350, "protein": 25, "fat": 10, "carbs": 40, "fiber": 5 }`;
 
         try {
-            const responseText = await this.callGeminiAPI(promptText);
+            const responseText = await this.callGeminiAPI(promptText, null, null, true);
             const parsed = JSON.parse(responseText);
-
-            if (parsed.kcal === undefined) {
-                throw new Error("JSON formatas neteisingas.");
-            }
+            if (parsed.kcal === undefined) throw new Error("JSON formatas neteisingas.");
 
             document.getElementById('aiPhotoKcalVal').value = Math.round(parsed.kcal);
             document.getElementById('aiPhotoProteinVal').value = Math.round(parsed.protein || 0);
             document.getElementById('aiPhotoFatVal').value = Math.round(parsed.fat || 0);
             document.getElementById('aiPhotoCarbsVal').value = Math.round(parsed.carbs || 0);
             document.getElementById('aiPhotoFiberVal').value = Math.round(parsed.fiber || 0);
-
+            this.showToast('Maistinė vertė perskaičiuota!');
         } catch (err) {
-            console.error(err);
-            alert(`Nepavyko perskaičiuoti maistinių verčių.\n\nDetalės: ${err.message}`);
+            this.showToast(`Klaida: ${err.message}`, 'error');
         } finally {
             btn.disabled = false;
             btn.innerHTML = originalText;
         }
     },
 
+    // --- INTERNETINĖ IR VIETINĖ PAIEŠKA + BARKODAI ---
     setupOnlineSearch() {
         const btn = document.getElementById('onlineSearchBtn');
         const input = document.getElementById('onlineSearchInput');
@@ -2307,7 +2907,6 @@ JSON schema:
         input.addEventListener('keypress', (e) => {
             if (e.key === 'Enter') this.searchOpenFoodFacts(input.value);
         });
-
         btn.addEventListener('click', () => {
             this.searchOpenFoodFacts(input.value);
         });
@@ -2406,15 +3005,13 @@ JSON schema:
 
         const loader = document.getElementById('onlineLoader');
         const list = document.getElementById('onlineSearchResults');
-
         if (!loader || !list) return;
 
         loader.classList.remove('hidden');
         if (!customUrl) list.innerHTML = '';
 
-        // Pirmiausia surandame atitikmenis tarp mūsų suvestų bazinių ingredientų (lietuvybių)
         const queryLower = query.toLowerCase().trim();
-        const localMatches = this.basicFoodsDatabase.filter(food => 
+        const localMatches = this.basicFoodsDatabase.filter(food =>
             food.product_name.toLowerCase().includes(queryLower)
         );
 
@@ -2427,45 +3024,24 @@ JSON schema:
             })
             .then(data => {
                 loader.classList.add('hidden');
-
-                const productsToRender = [];
-                
-                // Pridedame savo vietinius (lietuviškus, nebrendinius) rezultatus pradžioje
-                if (localMatches.length > 0) {
-                    productsToRender.push(...localMatches);
-                }
-
-                if (data.products && data.products.length > 0) {
-                    productsToRender.push(...data.products);
-                }
-
+                const productsToRender = [...localMatches, ...(data.products || [])];
                 if (productsToRender.length === 0) {
-                    list.innerHTML = '<li class="empty-state">Rezultatų nerasta. Bandykite anglišką žodį arba naudokite barkodų skenerį.</li>';
+                    list.innerHTML = '<li class="empty-state">Rezultatų nerasta. Bandykite anglišką žodį arba barkodų skenerį.</li>';
                     return;
                 }
-
                 this.renderOnlineSearchResults(productsToRender);
             })
             .catch(err => {
-                console.error('API Error:', err);
-                
                 if (url.includes('.org')) {
                     this.searchOpenFoodFacts(query, url.replace('.org', '.net'));
                     return;
                 }
-
                 loader.classList.add('hidden');
-                
-                // Nors interetas neveikia ar API klaida, PARODOM ką turime vietinėje bazėje (jeigu radom)
                 if (localMatches.length > 0) {
                     this.renderOnlineSearchResults(localMatches);
-                    list.innerHTML += `<li class="empty-state" style="color:var(--text-muted); font-size:12px; margin-top:20px;">Nepavyko susisiekti su išoriniu serveriu dėl pilnų rezultatų. Parodyti tik baziniai produktai.</li>`;
+                    list.innerHTML += `<li class="empty-state" style="font-size:12px;">Išorinis serveris nepasiekiamas – rodomi vietiniai baziniai produktai.</li>`;
                 } else {
-                    list.innerHTML = `
-                        <li class="empty-state" style="color:var(--danger)">
-                            <strong>Nepavyko susisiekti su duomenų baze.</strong><br>
-                            <small>${err.message}</small>
-                        </li>`;
+                    list.innerHTML = `<li class="empty-state" style="color:var(--danger)">Nepavyko susisiekti su baze.<br><small>${this.escapeHtml(err.message)}</small></li>`;
                 }
             });
     },
@@ -2478,14 +3054,14 @@ JSON schema:
         const validProducts = [];
         products.forEach(p => {
             const nutriments = p.nutriments || {};
-            let kcal = nutriments['energy-kcal_100g'] || (nutriments['energy_100g'] / 4.184);
-            if (kcal !== undefined && kcal >= 0) {
+            let kcal = nutriments['energy-kcal_100g'] ?? (nutriments['energy_100g'] !== undefined ? nutriments['energy_100g'] / 4.184 : undefined);
+            if (kcal !== undefined && !isNaN(kcal) && kcal >= 0) {
                 validProducts.push({ p, kcal });
             }
         });
 
         if (validProducts.length === 0) {
-            list.innerHTML = '<li class="empty-state">Trūksta duomenų.</li>';
+            list.innerHTML = '<li class="empty-state">Trūksta maistinės vertės duomenų.</li>';
             return;
         }
 
@@ -2494,63 +3070,64 @@ JSON schema:
             const kcal = Math.round(item.kcal);
             const name = p.product_name || p.generic_name || 'Produktas';
             const brand = p.brands ? `(${p.brands.split(',')[0]})` : '';
-
-            const nutriments = p.nutriments || {};
-            const protein = Math.round((nutriments.proteins_100g || 0) * 10) / 10;
-            const fat = Math.round((nutriments.fat_100g || 0) * 10) / 10;
-            const carbs = Math.round((nutriments.carbohydrates_100g || 0) * 10) / 10;
-            const fiber = Math.round((nutriments.fiber_100g || 0) * 10) / 10;
-
-            const li = document.createElement('li');
-            li.className = 'glass-card mt-10';
-            li.style.display = 'flex';
-            li.style.flexDirection = 'column';
-            li.style.gap = '10px';
+            const n = p.nutriments || {};
+            const protein = Math.round((n.proteins_100g || 0) * 10) / 10;
+            const fat = Math.round((n.fat_100g || 0) * 10) / 10;
+            const carbs = Math.round((n.carbohydrates_100g || 0) * 10) / 10;
+            const fiber = Math.round((n.fiber_100g || 0) * 10) / 10;
 
             const safeNameStr = encodeURIComponent(`${name} ${brand}`.trim());
+            const li = document.createElement('li');
+            li.className = 'glass-card mt-10';
+            li.style.padding = '12px';
 
             li.innerHTML = `
-                <div>
-                    <strong>${name} ${brand}</strong>
-                    <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">
-                        100g: <strong>${kcal} kcal</strong> | B: ${protein}g | R: ${fat}g | A: ${carbs}g | S: ${fiber}g
+                <div style="margin-bottom: 10px;">
+                    <strong style="font-size: 14px;">${this.escapeHtml(name)} <span style="color:var(--text-muted); font-weight:400;">${this.escapeHtml(brand)}</span></strong>
+                    <div style="font-size: 12px; color: var(--text-muted); margin-top: 3px;">
+                        100g: <strong style="color:var(--text-main);">${kcal} kcal</strong> · B:${protein} R:${fat} A:${carbs} S:${fiber}
                     </div>
                 </div>
-                <button class="btn btn-primary" style="font-size:12px; padding: 6px; background: var(--success);" onclick="app.importOnlineFood('${safeNameStr}', ${kcal}, ${protein}, ${fat}, ${carbs}, ${fiber})">
-                    <span class="material-icons-round" style="font-size:16px;">download</span> Išsaugoti
-                </button>
+                <div class="row" style="gap: 8px;">
+                    <button class="btn btn-primary btn-compact col" style="background: rgba(255,255,255,0.1);" onclick="app.importOnlineFood('${safeNameStr}', ${kcal}, ${protein}, ${fat}, ${carbs}, ${fiber}, false)">
+                        <span class="material-icons-round">download</span> Išsaugoti
+                    </button>
+                    <button class="btn btn-primary btn-compact col" style="background: var(--success);" onclick="app.importOnlineFood('${safeNameStr}', ${kcal}, ${protein}, ${fat}, ${carbs}, ${fiber}, true)">
+                        <span class="material-icons-round">add_circle</span> Ir valgyti
+                    </button>
+                </div>
             `;
             list.appendChild(li);
         });
     },
 
-    importOnlineFood(encodedName, kcal, protein, fat, carbs, fiber = 0) {
+    importOnlineFood(encodedName, kcal, protein, fat, carbs, fiber = 0, openConsume = false) {
         const name = decodeURIComponent(encodedName);
-        
-        if (!confirm(`Pridėti produktą?\n\n${name}\n${kcal} kcal | B: ${protein}g | R: ${fat}g | A: ${carbs}g | S: ${fiber}g`)) {
-            return;
+        const existing = this.data.foods.find(f => f.name.toLowerCase() === name.toLowerCase());
+        let foodObj = existing;
+
+        if (!foodObj) {
+            foodObj = {
+                id: Date.now() + Math.floor(Math.random() * 10000),
+                name, unit: 'g', weightPerUnit: 0,
+                kcal, protein, fat, carbs, fiber,
+                isFavorite: false, useCount: 0, lastUsed: 0, lastAmount: null, lastUnit: null
+            };
+            this.data.foods.push(foodObj);
+            this.saveData();
+            this.renderFoodsList(document.getElementById('foodSearch')?.value || '');
+            this.showToast(`Išsaugota: ${name}`);
+        } else {
+            this.showToast(`Produktas jau yra sąraše: ${name}`, 'info');
         }
-
-        this.data.foods.push({
-            id: Date.now(),
-            name: name,
-            kcal: kcal,
-            protein: protein,
-            fat: fat,
-            carbs: carbs,
-            fiber: fiber
-        });
-
-        this.saveData();
-        this.renderFoodsList();
-        this.updateIngredientSelect();
 
         this.closeModal('searchOnlineModal');
         this.closeModal('barcodeScannerModal');
-        alert(`Išsaugota!`);
-    },
 
-    barcodeScanner: null,
+        if (openConsume) {
+            this.openConsumeModal(foodObj.id, 'food');
+        }
+    },
 
     startBarcodeScanner() {
         this.showModal('barcodeScannerModal');
@@ -2559,8 +3136,8 @@ JSON schema:
         }
         const config = { fps: 10, qrbox: { width: 250, height: 150 } };
         this.barcodeScanner.start(
-            { facingMode: "environment" }, 
-            config, 
+            { facingMode: "environment" },
+            config,
             (decodedText) => {
                 this.stopBarcodeScanner();
                 this.searchByBarcode(decodedText);
@@ -2568,7 +3145,7 @@ JSON schema:
             () => {}
         ).catch(err => {
             console.error(err);
-            document.getElementById('barcodeStatus').innerText = "Kameros klaida.";
+            document.getElementById('barcodeStatus').innerText = "Kameros klaida arba nesuteiktas leidimas.";
         });
     },
 
@@ -2587,43 +3164,41 @@ JSON schema:
         if (status) status.innerText = `Ieškoma: ${barcode}...`;
 
         const url = customUrl || `https://world.openfoodfacts.org/api/v2/product/${barcode}`;
-
-        fetch(url, { headers: { 'User-Agent': 'FoodTrackerApp - v1.0' } })
+        fetch(url, { headers: { 'User-Agent': 'FoodTrackerApp - v3.0' } })
             .then(res => res.json())
             .then(data => {
                 if (data.status === 1) {
                     const p = data.product;
                     const n = p.nutriments || {};
-                    let kcal = n['energy-kcal_100g'] || (n['energy_100g'] / 4.184);
-                    
-                    if (kcal === undefined) return alert("Trūksta duomenų.");
+                    let kcal = n['energy-kcal_100g'] ?? (n['energy_100g'] !== undefined ? n['energy_100g'] / 4.184 : undefined);
+                    if (kcal === undefined || isNaN(kcal)) return this.showToast("Nerasta kalorijų duomenų.", 'error');
 
                     const fullName = `${p.product_name || 'Produktas'} ${p.brands ? '(' + p.brands.split(',')[0] + ')' : ''}`.trim();
                     this.importOnlineFood(
-                        encodeURIComponent(fullName), 
-                        Math.round(kcal), 
-                        Math.round((n.proteins_100g || 0) * 10) / 10, 
-                        Math.round((n.fat_100g || 0) * 10) / 10, 
-                        Math.round((n.carbohydrates_100g || 0) * 10) / 10, 
-                        Math.round((n.fiber_100g || 0) * 10) / 10
+                        encodeURIComponent(fullName),
+                        Math.round(kcal),
+                        Math.round((n.proteins_100g || 0) * 10) / 10,
+                        Math.round((n.fat_100g || 0) * 10) / 10,
+                        Math.round((n.carbohydrates_100g || 0) * 10) / 10,
+                        Math.round((n.fiber_100g || 0) * 10) / 10,
+                        true
                     );
+                } else if (url.includes('.org')) {
+                    this.searchByBarcode(barcode, url.replace('.org', '.net'));
                 } else {
-                    if (url.includes('.org')) {
-                        this.searchByBarcode(barcode, url.replace('.org', '.net'));
-                    } else {
-                        alert("Nerasta.");
-                    }
+                    this.showToast("Produktas pagal barkodą nerastas.", 'error');
                 }
             })
             .catch(() => {
                 if (url.includes('.org')) {
                     this.searchByBarcode(barcode, url.replace('.org', '.net'));
                 } else {
-                    alert("Ryšio klaida.");
+                    this.showToast("Ryšio klaida skenuojant barkodą.", 'error');
                 }
             });
     },
 
+    // --- GREITAS PRIDĖJIMAS (DAŽNIAUSI / MĖGSTAMI / VAKAR / CUSTOM) ---
     openAiHubModal() {
         this.showModal('aiHubModal');
     },
@@ -2632,156 +3207,246 @@ JSON schema:
         el.classList.toggle('active');
     },
 
-    openQuickAddModal() {
-        document.getElementById('quickSearchInput').value = '';
+    openQuickAddModal(mealSlot = null) {
+        const slot = mealSlot || this.getDefaultMealSlot();
+        this.selectMealSlot('quickAddMealSlotPills', slot);
+
+        const searchInput = document.getElementById('quickSearchInput');
+        if (searchInput) searchInput.value = '';
+        document.getElementById('clearQuickSearchBtn')?.classList.add('hidden');
+
         document.getElementById('quickCustomName').value = '';
         document.getElementById('quickCustomKcal').value = '';
         document.getElementById('quickCustomProtein').value = '';
         document.getElementById('quickCustomFat').value = '';
         document.getElementById('quickCustomCarbs').value = '';
         document.getElementById('quickCustomFiber').value = '0';
-        this.searchQuickAdd('');
+
+        this.setQuickAddTab('frequent');
         this.showModal('quickAddModal');
-        setTimeout(() => {
-            const searchInput = document.getElementById('quickSearchInput');
-            if (searchInput) searchInput.focus();
-        }, 100);
+    },
+
+    setQuickAddTab(tab) {
+        this.quickAddTab = tab;
+        document.querySelectorAll('#quickAddTabs .filter-chip').forEach(btn => {
+            btn.classList.toggle('active', btn.dataset.qtab === tab);
+        });
+
+        const resultsList = document.getElementById('quickSearchResults');
+        const customForm = document.getElementById('quickCustomLogForm');
+
+        if (tab === 'custom') {
+            resultsList.classList.add('hidden');
+            customForm.classList.remove('hidden');
+            setTimeout(() => document.getElementById('quickCustomName')?.focus(), 80);
+        } else {
+            resultsList.classList.remove('hidden');
+            customForm.classList.add('hidden');
+            this.searchQuickAdd(document.getElementById('quickSearchInput')?.value || '');
+        }
     },
 
     searchQuickAdd(query) {
         const list = document.getElementById('quickSearchResults');
+        const clearBtn = document.getElementById('clearQuickSearchBtn');
         if (!list) return;
+
+        const q = (query || '').toLowerCase().trim();
+        if (clearBtn) clearBtn.classList.toggle('hidden', !q);
+
+        // Jei vartotojas pradėjo rašyti paiešką būdamas "custom" tabe – perjungti į paieškos rezultatus
+        if (q && this.quickAddTab === 'custom') {
+            this.quickAddTab = 'frequent';
+            document.querySelectorAll('#quickAddTabs .filter-chip').forEach(btn => {
+                btn.classList.toggle('active', btn.dataset.qtab === 'frequent');
+            });
+            document.getElementById('quickSearchResults').classList.remove('hidden');
+            document.getElementById('quickCustomLogForm').classList.add('hidden');
+        }
+
         list.innerHTML = '';
-        const queryLower = query.toLowerCase().trim();
-        
-        if (queryLower === '') {
+
+        // Vakar tabas (kai paieška tuščia)
+        if (!q && this.quickAddTab === 'yesterday') {
+            const selDate = this.selectedDate || this.data.consumedToday.date;
+            const prevDay = this.findPreviousDayWithItems(selDate);
+            if (!prevDay || !prevDay.items || prevDay.items.length === 0) {
+                list.innerHTML = '<li class="empty-state">Ankstesnių dienų valgių nerasta.</li>';
+                return;
+            }
+            prevDay.items.forEach((it, idx) => {
+                const li = document.createElement('li');
+                li.className = 'quick-add-row';
+                li.innerHTML = `
+                    <div class="quick-add-info">
+                        <span class="material-icons-round" style="color: var(--primary); font-size: 20px;">history</span>
+                        <div style="min-width:0;">
+                            <div style="font-weight:600; font-size:13.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${this.escapeHtml(it.name)}</div>
+                            <div style="font-size:11px; color:var(--text-muted);">${this.escapeHtml(it.displayAmount || '')} · ${Math.round(it.kcal || 0)} kcal</div>
+                        </div>
+                    </div>
+                    <button type="button" class="instant-add-btn" onclick="app.repeatSingleHistoryItem('${prevDay.date}', ${idx})">
+                        + Pridėti
+                    </button>
+                `;
+                list.appendChild(li);
+            });
             return;
         }
 
         const foodsCandidates = this.data.foods.map(f => ({ ...f, itemType: 'food' }));
         const mealsCandidates = this.data.meals.map(m => ({ ...m, itemType: 'meal' }));
-        const candidates = [...foodsCandidates, ...mealsCandidates];
+        let candidates = [...foodsCandidates, ...mealsCandidates];
 
-        const filtered = candidates.filter(c => 
-            c.name.toLowerCase().includes(queryLower)
-        ).sort((a, b) => a.name.localeCompare(b.name, 'lt')).slice(0, 15);
+        if (q) {
+            candidates = candidates.filter(c => c.name.toLowerCase().includes(q));
+            candidates = this.sortKitchenItems(candidates, 'usage').slice(0, 20);
+        } else if (this.quickAddTab === 'favorites') {
+            candidates = candidates.filter(c => c.isFavorite);
+            candidates = this.sortKitchenItems(candidates, 'usage');
+        } else {
+            // frequent (top 15 pagal naudojimą ir naujumą)
+            candidates = this.sortKitchenItems(candidates, 'usage').slice(0, 15);
+        }
 
-        if (filtered.length === 0) {
-            list.innerHTML = '<li class="empty-state" style="padding: 10px; font-size: 13px;">Nerasta produktų ar receptų.</li>';
+        if (candidates.length === 0) {
+            let emptyText = q ? 'Nerasta produktų ar receptų.' : 'Kol kas nėra mėgstamų produktų ar receptų.';
+            if (!q && this.quickAddTab === 'frequent') emptyText = 'Pridėkite produktų skiltyje „Virtuvė“ arba naudokite „+ Greitos kcal“.';
+            list.innerHTML = `<li class="empty-state">${emptyText}</li>`;
             return;
         }
 
-        filtered.forEach(item => {
+        candidates.forEach(item => {
             const li = document.createElement('li');
-            li.style.display = 'flex';
-            li.style.justifyContent = 'space-between';
-            li.style.alignItems = 'center';
-            li.style.padding = '8px 0';
-            li.style.borderBottom = '1px solid var(--glass-border)';
-            li.style.fontSize = '14px';
+            li.className = 'quick-add-row';
 
             const icon = item.itemType === 'food' ? 'kitchen' : 'restaurant_menu';
             const iconColor = item.itemType === 'food' ? 'var(--primary)' : 'var(--success)';
-            
+
             let details = '';
             if (item.itemType === 'food') {
-                details = `${item.unit === 'vnt' ? `1 vnt` : `100${item.unit || 'g'}`}: ${item.kcal} kcal`;
+                details = `${item.unit === 'vnt' ? '1 vnt' : `100${item.unit || 'g'}`}: ${Math.round(item.kcal)} kcal`;
             } else {
-                details = `Porcija: ${Math.round(item.kcal)} kcal`;
+                const servings = item.servings && item.servings > 0 ? item.servings : 1;
+                details = `1 porc.: ${Math.round(item.kcal / servings)} kcal`;
+            }
+
+            // Greito 1-paspaudimo mygtuko etiketė (jei žinomas paskutinis kiekis arba receptas)
+            let instantBtnHtml = '';
+            if (item.lastAmount || item.itemType === 'meal') {
+                const amt = item.lastAmount || 1;
+                const unit = item.lastUnit || (item.itemType === 'meal' ? 'portion' : (item.unit === 'vnt' ? 'vnt' : '1'));
+                const shortUnit = unit === 'portion' ? 'porc.' : unit === 'vnt' ? 'vnt' : unit === '1_ml' ? 'ml' : unit === '1' ? 'g' : '';
+                instantBtnHtml = `
+                    <button type="button" class="instant-add-btn" onclick="app.instantConsume(${item.id}, '${item.itemType}')" title="Pridėti iš karto">
+                        +${amt}${shortUnit}
+                    </button>
+                `;
             }
 
             li.innerHTML = `
-                <div style="display: flex; align-items: center; gap: 8px;">
+                <div class="quick-add-info" onclick="app.openConsumeFromQuickAdd(${item.id}, '${item.itemType}')">
                     <span class="material-icons-round" style="color: ${iconColor}; font-size: 20px;">${icon}</span>
-                    <div>
-                        <strong>${item.name}</strong>
+                    <div style="min-width: 0;">
+                        <div style="font-weight: 600; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                            ${item.isFavorite ? '<span style="color:var(--star);">★</span> ' : ''}${this.escapeHtml(item.name)}
+                        </div>
                         <div style="font-size: 11px; color: var(--text-muted);">${details}</div>
                     </div>
                 </div>
-                <button class="icon-btn" type="button" onclick="app.closeModal('quickAddModal'); app.openConsumeModal(${item.id}, '${item.itemType}')" style="color: var(--success); padding: 4px;">
-                    <span class="material-icons-round">add_circle</span>
-                </button>
+                <div class="quick-add-actions">
+                    ${instantBtnHtml}
+                    <button class="icon-btn" type="button" onclick="app.openConsumeFromQuickAdd(${item.id}, '${item.itemType}')" style="color: var(--primary); padding: 4px;" title="Pasirinkti kiekį">
+                        <span class="material-icons-round" style="font-size: 22px;">tune</span>
+                    </button>
+                </div>
             `;
             list.appendChild(li);
         });
     },
 
+    openConsumeFromQuickAdd(id, type) {
+        const slot = this.getSelectedMealSlot('quickAddMealSlotPills');
+        this.closeModal('quickAddModal');
+        this.openConsumeModal(id, type, slot);
+    },
+
+    repeatSingleHistoryItem(dateStr, itemIndex) {
+        const histDay = this.data.history.find(h => h.date === dateStr);
+        if (!histDay || !histDay.items || !histDay.items[itemIndex]) return;
+
+        const orig = histDay.items[itemIndex];
+        const slot = this.getSelectedMealSlot('quickAddMealSlotPills');
+        const targetDay = this.getActiveDayRecord(true);
+        if (!targetDay.items) targetDay.items = [];
+
+        const cloned = {
+            ...orig,
+            id: Date.now() + Math.floor(Math.random() * 1000),
+            timestamp: new Date().toLocaleTimeString('lt-LT', { hour: '2-digit', minute: '2-digit' }),
+            mealType: slot
+        };
+        targetDay.items.push(cloned);
+        this.recalculateDayTotals(targetDay);
+        this.saveData();
+        this.updateSummaryUI();
+        this.renderTodayMeals();
+        this.showToast(`Pridėta: ${cloned.name} (+${Math.round(cloned.kcal || 0)} kcal)`);
+    },
+
     setupQuickCustomLogForm() {
         const form = document.getElementById('quickCustomLogForm');
         if (!form) return;
-        
+
         const newForm = form.cloneNode(true);
         form.parentNode.replaceChild(newForm, form);
 
         newForm.addEventListener('submit', (e) => {
             e.preventDefault();
             const name = document.getElementById('quickCustomName').value.trim() || 'Greitas įrašas';
-            const kcal = parseFloat(document.getElementById('quickCustomKcal').value.replace(',', '.')) || 0;
-            const protein = parseFloat(document.getElementById('quickCustomProtein').value.replace(',', '.')) || 0;
-            const fat = parseFloat(document.getElementById('quickCustomFat').value.replace(',', '.')) || 0;
-            const carbs = parseFloat(document.getElementById('quickCustomCarbs').value.replace(',', '.')) || 0;
-            const fiber = parseFloat(document.getElementById('quickCustomFiber').value.replace(',', '.')) || 0;
+            const kcal = parseFloat((document.getElementById('quickCustomKcal').value || '0').replace(',', '.')) || 0;
+            const protein = parseFloat((document.getElementById('quickCustomProtein').value || '0').replace(',', '.')) || 0;
+            const fat = parseFloat((document.getElementById('quickCustomFat').value || '0').replace(',', '.')) || 0;
+            const carbs = parseFloat((document.getElementById('quickCustomCarbs').value || '0').replace(',', '.')) || 0;
+            const fiber = parseFloat((document.getElementById('quickCustomFiber').value || '0').replace(',', '.')) || 0;
+            const slot = this.getSelectedMealSlot('quickAddMealSlotPills');
 
             const consumed = {
-                id: Date.now(),
+                id: Date.now() + Math.floor(Math.random() * 1000),
                 timestamp: new Date().toLocaleTimeString('lt-LT', { hour: '2-digit', minute: '2-digit' }),
-                name: name,
+                mealType: slot,
+                name,
                 weight: 100,
-                displayAmount: `1 porcija`,
+                displayAmount: '1 porcija',
                 type: 'food',
-                kcal: kcal,
-                protein: protein,
-                fat: fat,
-                carbs: carbs,
-                fiber: fiber
+                kcal, protein, fat, carbs, fiber
             };
 
-            const cT = this.data.consumedToday;
-            cT.items.push(consumed);
-            cT.totalKcal += consumed.kcal;
-            cT.totalProtein += consumed.protein;
-            cT.totalFat += consumed.fat;
-            cT.totalCarbs += consumed.carbs;
-            cT.totalFiber += consumed.fiber;
+            const dayRec = this.getActiveDayRecord(true);
+            if (!dayRec.items) dayRec.items = [];
+            dayRec.items.push(consumed);
+            this.recalculateDayTotals(dayRec);
 
             this.saveData();
             this.updateSummaryUI();
             this.renderTodayMeals();
             this.closeModal('quickAddModal');
-
             newForm.reset();
-            alert(`Greitas įrašas "${name}" sėkmingai pridėtas!`);
-            document.querySelector('.nav-item[data-target="view-summary"]').click();
+            this.showToast(`Pridėta: ${name} (+${Math.round(kcal)} kcal)`);
         });
     },
 
     setKitchenTab(tab) {
-        const foodsTab = document.querySelector('.kitchen-tab[onclick*="foods"]');
-        const mealsTab = document.querySelector('.kitchen-tab[onclick*="meals"]');
+        const foodsTab = document.getElementById('kitchen-tab-foods');
+        const mealsTab = document.getElementById('kitchen-tab-meals');
         const foodsPanel = document.getElementById('kitchen-foods-panel');
         const mealsPanel = document.getElementById('kitchen-meals-panel');
 
-        if (tab === 'foods') {
-            if (foodsTab) foodsTab.classList.add('active');
-            if (mealsTab) mealsTab.classList.remove('active');
-            if (foodsPanel) foodsPanel.classList.remove('hidden');
-            if (mealsPanel) mealsPanel.classList.add('hidden');
-        } else {
-            if (foodsTab) foodsTab.classList.remove('active');
-            if (mealsTab) mealsTab.classList.add('active');
-            if (foodsPanel) foodsPanel.classList.add('hidden');
-            if (mealsPanel) mealsPanel.classList.remove('hidden');
-        }
-    },
-
-    toggleTodayMealsAccordion() {
-        const content = document.getElementById('todayMealsAccordionContent');
-        const icon = document.getElementById('todayMealsAccordionIcon');
-        if (content) {
-            content.classList.toggle('collapsed');
-            const isCollapsed = content.classList.contains('collapsed');
-            icon.style.transform = isCollapsed ? 'rotate(180deg)' : 'rotate(0deg)';
-        }
+        const isFoods = tab === 'foods';
+        if (foodsTab) foodsTab.classList.toggle('active', isFoods);
+        if (mealsTab) mealsTab.classList.toggle('active', !isFoods);
+        if (foodsPanel) foodsPanel.classList.toggle('hidden', !isFoods);
+        if (mealsPanel) mealsPanel.classList.toggle('hidden', isFoods);
     }
 };
 
