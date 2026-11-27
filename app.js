@@ -2258,6 +2258,108 @@ const app = {
         });
     },
 
+    // --- AI VALGIŲ LAIKO IR PASISKIRSTYMO ANALIZĖS PAGALBINĖS FUNKCIJOS ---
+    summarizeDayByMealSlots(dayData) {
+        const slotLabels = {
+            breakfast: 'Pusryčiai',
+            lunch: 'Pietūs',
+            dinner: 'Vakarienė',
+            snack: 'Užkandžiai'
+        };
+        const grouped = {
+            Pusryčiai: { kcal: 0, b: 0, r: 0, a: 0, s: 0, patiekalai: [] },
+            Pietūs: { kcal: 0, b: 0, r: 0, a: 0, s: 0, patiekalai: [] },
+            Vakarienė: { kcal: 0, b: 0, r: 0, a: 0, s: 0, patiekalai: [] },
+            Užkandžiai: { kcal: 0, b: 0, r: 0, a: 0, s: 0, patiekalai: [] }
+        };
+
+        const items = dayData?.items || [];
+        items.forEach(m => {
+            const slotKey = this.inferMealSlot(m);
+            const label = slotLabels[slotKey] || 'Užkandžiai';
+            const g = grouped[label];
+            const kcal = Math.round(m.kcal || 0);
+            const b = Math.round((m.protein || 0) * 10) / 10;
+            const r = Math.round((m.fat || 0) * 10) / 10;
+            const a = Math.round((m.carbs || 0) * 10) / 10;
+            const s = Math.round((m.fiber || 0) * 10) / 10;
+
+            g.kcal += kcal;
+            g.b += b;
+            g.r += r;
+            g.a += a;
+            g.s += s;
+            g.patiekalai.push(`${m.timestamp ? m.timestamp + ' ' : ''}${m.name || 'Nežinoma'} (${m.displayAmount || ''}, ${kcal} kcal, B:${b} R:${r} A:${a} S:${s})`);
+        });
+
+        const totalKcal = Math.max(1, Math.round(dayData?.totalKcal || Object.values(grouped).reduce((sum, g) => sum + g.kcal, 0)));
+        const formatted = {};
+        Object.entries(grouped).forEach(([label, g]) => {
+            if (g.patiekalai.length > 0) {
+                formatted[label] = {
+                    kcal: Math.round(g.kcal),
+                    dienos_dalis_proc: Math.round((g.kcal / totalKcal) * 100),
+                    B: Math.round(g.b),
+                    R: Math.round(g.r),
+                    A: Math.round(g.a),
+                    S: Math.round(g.s * 10) / 10,
+                    patiekalai: g.patiekalai
+                };
+            } else {
+                formatted[label] = 'Nevalgyta';
+            }
+        });
+        return formatted;
+    },
+
+    summarizePeriodMealPatterns(periodData) {
+        const totals = { breakfast: 0, lunch: 0, dinner: 0, snack: 0 };
+        let allKcal = 0;
+        let daysWithItems = 0;
+        let skippedBreakfastDays = 0;
+        let heavySnackDays = 0;
+        let heavyDinnerDays = 0;
+
+        (periodData || []).forEach(day => {
+            const items = day.items || [];
+            if (items.length === 0) return;
+            daysWithItems++;
+
+            const daySlots = { breakfast: 0, lunch: 0, dinner: 0, snack: 0 };
+            items.forEach(it => {
+                const slot = this.inferMealSlot(it);
+                daySlots[slot] += (it.kcal || 0);
+            });
+
+            const dayTotal = daySlots.breakfast + daySlots.lunch + daySlots.dinner + daySlots.snack;
+            if (dayTotal <= 0) return;
+
+            allKcal += dayTotal;
+            totals.breakfast += daySlots.breakfast;
+            totals.lunch += daySlots.lunch;
+            totals.dinner += daySlots.dinner;
+            totals.snack += daySlots.snack;
+
+            if (daySlots.breakfast === 0) skippedBreakfastDays++;
+            if (daySlots.snack / dayTotal >= 0.25) heavySnackDays++;
+            if (daySlots.dinner / dayTotal >= 0.40) heavyDinnerDays++;
+        });
+
+        const pct = (val) => allKcal > 0 ? Math.round((val / allKcal) * 100) : 0;
+        return {
+            dienu_su_detaliais_valgiais: daysWithItems,
+            kaloriju_pasiskirstymas_proc: {
+                Pusryčiai: pct(totals.breakfast),
+                Pietūs: pct(totals.lunch),
+                Vakarienė: pct(totals.dinner),
+                Užkandžiai: pct(totals.snack)
+            },
+            dienu_be_pusryciu: skippedBreakfastDays,
+            dienu_kai_uzkandziai_virs_25_proc: heavySnackDays,
+            dienu_kai_vakariene_virs_40_proc: heavyDinnerDays
+        };
+    },
+
     refreshAiInsights() {
         this.lastInsightsKey = null;
         const allDays = this.getCombinedDaysForProgress().filter(d => (d.totalKcal || 0) > 0);
@@ -2281,13 +2383,15 @@ const app = {
             return;
         }
 
-        const cacheKey = `${this.historyTimeframe}_${periodData.length}_${Math.round(periodData[periodData.length - 1].totalKcal || 0)}`;
+        const lastDay = periodData[periodData.length - 1];
+        const cacheKey = `v2_${this.historyTimeframe}_${periodData.length}_${Math.round(lastDay.totalKcal || 0)}_${(lastDay.items || []).length}`;
         if (this.lastInsightsKey === cacheKey) return;
         this.lastInsightsKey = cacheKey;
 
-        msgEl.innerHTML = `<span style="color:var(--primary); display:flex; align-items:center; gap:5px;"><span class="material-icons-round" style="animation: spin 2s linear infinite; font-size:16px;">sync</span> Analizuojama...</span>`;
+        msgEl.innerHTML = `<span style="color:var(--primary); display:flex; align-items:center; gap:5px;"><span class="material-icons-round" style="animation: spin 2s linear infinite; font-size:16px;">sync</span> Analizuojama mityba ir valgymo laikai...</span>`;
 
-        const historyLog = periodData.map(d => ({
+        const patterns = this.summarizePeriodMealPatterns(periodData);
+        const recentDetailedDays = periodData.slice(-5).map(d => ({
             data: d.date,
             suvartota_kcal: Math.round(d.totalKcal || 0),
             norma_kcal: Math.round(d.tdee || p.tdee || 0),
@@ -2295,19 +2399,28 @@ const app = {
             riebalai: Math.round(d.totalFat || 0),
             angliavandeniai: Math.round(d.totalCarbs || 0),
             skaidulos: Math.round(d.totalFiber || 0),
-            svoris_kg: d.weight || 'Neregistruota'
+            svoris_kg: d.weight || 'Neregistruota',
+            valgiai_pagal_metus: this.summarizeDayByMealSlots(d)
         }));
 
-        const promptText = `Esate draugiškas mitybos patarėjas. Išanalizuokite vartotojo paskutinių ${this.historyTimeframe} d. mitybos ir svorio duomenis (vartotojas nesportuoja, orientuojasi tik į mitybą):
+        const promptText = `Esate atidus, draugiškas ir sąžiningas mitybos patarėjas. Išanalizuokite vartotojo paskutinių ${this.historyTimeframe} d. mitybos duomenis – YPAČ atkreipdami dėmesį, KADA ir KĄ vartotojas valgo (Pusryčiai, Pietūs, Vakarienė, Užkandžiai). Vartotojas nesportuoja, todėl svarbiausia – kalorijų kontrolė, sotumas ir protingas valgymo laikas.
+
 Vartotojo profilis:
 - Ūgis: ${p.height} cm, Svoris: ${p.weight} kg, Lytis: ${p.gender === 'male' ? 'Vyras' : 'Moteris'}
 - Tikslinė norma: ${p.tdee} kcal (B: ${p.macros.protein}g, R: ${p.macros.fat}g, A: ${p.macros.carbs}g, Skaidulos: ${p.macros.fiber}g)
+- Pieno produktai vakare: ${p.avoidDairyInEvening ? 'Vartotojas nori VENGITI pieno produktų vakarienei' : 'Leidžiami'}
 
-Istorija:
-${JSON.stringify(historyLog, null, 2)}
+Bendri laikotarpio dėsningumai:
+${JSON.stringify(patterns, null, 2)}
+
+Paskutinių dienų detalūs valgiai pagal dienos metą:
+${JSON.stringify(recentDetailedDays, null, 2)}
 
 Užduotis:
-Parašykite 1 trumpą, asmenišką ir motyvuojančią žinutę (iki 3 sakinių, be pasisveikinimo). Atkreipkite dėmesį į kalorijas, baltymus ir skaidulas. Grąžinkite TIK gryną tekstą lietuvių kalba, be jokio JSON ar Markdown.`;
+Parašykite 1 trumpą, konkrečią ir draugišką žinutę (3-4 sakiniai, be pasisveikinimo).
+1. Įvertinkite ne tik bendras kalorijas/baltymus/skaidulas, bet ir KADA kokį maistą valgo (pvz. ar užkandžiai ne per saldūs/kaloringi, ar vakarienė ne per sunki / vėlyva / su per daug angliavandenių ar pieno produktų jei jų vengia, ar nepraleidžiami pusryčiai).
+2. Jei matote konkrečią klaidą (paminėkite konkretų produktą ar valgio metą), aiškiai ir švelniai pasakykite, ką pakeisti.
+Grąžinkite TIK gryną tekstą lietuvių kalba, be jokio JSON ar Markdown.`;
 
         try {
             let responseText = await this.callGeminiAPI(promptText, null, null, false);
@@ -2344,29 +2457,105 @@ Parašykite 1 trumpą, asmenišką ir motyvuojančią žinutę (iki 3 sakinių, 
         const targetP = p.macros?.protein || 100;
         const targetFib = p.macros?.fiber || 25;
         const consistency = Math.round((successfulDays / len) * 100);
+        const patterns = this.summarizePeriodMealPatterns(periodData);
 
         let message = '';
         if (consistency >= 80) {
-            message += `Puikus darbas – normos laikėtės ${consistency}% dienų! `;
+            message += `Normos laikėtės ${consistency}% dienų – puiku! `;
         } else if (consistency >= 50) {
-            message += `Neblogas laikotarpis (${consistency}% dienų normoje). `;
+            message += `Normoje išbuvote ${consistency}% dienų. `;
         } else {
-            message += `Šiuo laikotarpiu normos laikytis buvo sunkiau – bandykite susiplanuoti dienos valgius iš anksto. `;
+            message += `Šiuo laikotarpiu normą dažnai viršijote. `;
+        }
+
+        if (patterns.dienu_su_detaliais_valgiais > 0) {
+            const snackPct = patterns.kaloriju_pasiskirstymas_proc.Užkandžiai;
+            const dinnerPct = patterns.kaloriju_pasiskirstymas_proc.Vakarienė;
+            if (snackPct >= 25) {
+                message += `Užkandžiai sudaro net ${snackPct}% visų kalorijų – pabandykite dalį jų perkelti į sočius pagrindinius valgius. `;
+            } else if (dinnerPct >= 42) {
+                message += `Vakarienė sudaro ${dinnerPct}% dienos kalorijų – vakare geriau rinktis lengvesnį, baltymingą maistą, o daugiau suvalgyti pirmoje dienos pusėje. `;
+            } else if (patterns.dienu_be_pusryciu >= Math.ceil(patterns.dienu_su_detaliais_valgiais * 0.6)) {
+                message += `Dažnai praleidžiate pusryčius – jei vakare kyla didelis alkis, lengvi baltymingi pusryčiai gali padėti. `;
+            }
         }
 
         if (avgP < targetP * 0.8) {
             message += `Trūksta baltymų (${Math.round(avgP)}g iš ${Math.round(targetP)}g). `;
         }
         if (avgFib < targetFib * 0.75) {
-            message += `Skaidulų vidurkis žemokas (${Math.round(avgFib)}g iš ${Math.round(targetFib)}g) – pridėkite daugiau daržovių, uogų ar pilno grūdo produktų.`;
-        } else if (avgP >= targetP * 0.8) {
-            message += `Baltymų ir skaidulų balansas geras!`;
+            message += `Skaidulų vidurkis žemokas (${Math.round(avgFib)}g iš ${Math.round(targetFib)}g) – pridėkite daržovių prie pietų ir vakarienės.`;
         }
 
         msgEl.innerText = message.trim();
     },
 
+    async runTodayMealAudit() {
+        const dayRec = this.getActiveDayRecord(false);
+        const selDate = this.selectedDate || this.data.consumedToday.date;
+        const modalTitle = document.querySelector('#deepAnalysisModal .modal-header h2');
+        if (modalTitle) modalTitle.innerText = `Dienos valgių įvertinimas (${selDate})`;
+
+        this.showModal('deepAnalysisModal');
+        const contentEl = document.getElementById('deepAnalysisContent');
+        if (!contentEl) return;
+
+        const p = this.data.profile;
+        const hasApiKey = p.geminiApiKey && p.geminiApiKey.trim().length > 5;
+
+        if (!hasApiKey) {
+            contentEl.innerHTML = '<div style="color:var(--text-muted); text-align:center;">Norėdami gauti AI dienos valgių įvertinimą, įveskite nemokamą Gemini API raktą Profilio skiltyje.</div>';
+            return;
+        }
+
+        if (!dayRec || !dayRec.items || dayRec.items.length === 0) {
+            contentEl.innerHTML = '<div style="color:var(--text-muted); text-align:center;">Šiai dienai dar nėra suvestų valgių. Pridėkite bent vieną valgį!</div>';
+            return;
+        }
+
+        contentEl.innerHTML = `<div class="text-center" style="padding: 30px;"><span class="material-icons-round" style="animation: spin 2s linear infinite; font-size:32px; color:var(--primary); margin-bottom: 10px;">sync</span><br><div style="color:var(--text-muted);">AI tikrina jūsų dienos valgius ir jų laiką...</div></div>`;
+
+        try {
+            const mealBreakdown = this.summarizeDayByMealSlots(dayRec);
+            const targetKcal = dayRec.tdee || p.tdee || 0;
+            const remainingKcal = Math.round(targetKcal - (dayRec.totalKcal || 0));
+            const currentHour = new Date().getHours();
+            const isToday = selDate === this.data.consumedToday.date;
+
+            const promptText = `Esate sąžiningas, draugiškas mitybos specialistas. Įvertinkite konkretų vartotojo dienos racioną pagal valgymo metus (Pusryčiai, Pietūs, Vakarienė, Užkandžiai) ir aiškiai pasakykite, jei kažką jis daro neteisingai.
+
+Vartotojo duomenys:
+- Lytis: ${p.gender === 'male' ? 'Vyras' : 'Moteris'}, Ūgis/Svoris: ${p.height} cm / ${p.weight} kg (vartotojas nesportuoja)
+- Dienos norma: ${targetKcal} kcal (B: ${p.macros.protein}g, R: ${p.macros.fat}g, A: ${p.macros.carbs}g, Skaidulos: ${p.macros.fiber}g)
+- Pieno produktai vakare: ${p.avoidDairyInEvening ? 'VENGIA (riboti vakarienei)' : 'Leidžia'}
+- Data: ${selDate} ${isToday ? `(dabar yra ~${currentHour}:00 val., tad dalis dienos valgių dar gali būti ateityje)` : '(jau praėjusi diena)'}
+
+Suvartota iš viso: ${Math.round(dayRec.totalKcal || 0)} kcal (liko: ${remainingKcal} kcal) | B: ${Math.round(dayRec.totalProtein || 0)}g, R: ${Math.round(dayRec.totalFat || 0)}g, A: ${Math.round(dayRec.totalCarbs || 0)}g, Skaidulos: ${Math.round((dayRec.totalFiber || 0) * 10) / 10}g.
+
+Dienos valgiai pagal dienos metą:
+${JSON.stringify(mealBreakdown, null, 2)}
+
+Užduotis:
+Pateikite trumpą, aiškų ir praktišką vertinimą:
+1. <h3>Valgių vertinimas pagal dienos metą</h3> – trumpai aptarkite kiekvieną užpildytą valgį (Pusryčiai, Pietūs, Vakarienė, Užkandžiai): ar tinkamas maistas tam paros metui? (pvz. ar užkandžiai nėra per kaloringi / saldūs / be baltymų, ar vakarienė ne per sunki ar vėlyva, ar pusryčiuose/pietuose netrūksta baltymų ar skaidulų).
+2. <h3>Ką vertėtų pataisyti</h3> – tiesiai, bet draugiškai nurodykite klaidas (jei jų yra), su konkrečiais pavyzdžiais iš šiandienos sąrašo (pvz. „Užkandžiui valgytas X turi daug cukraus/riebalų ir mažai sotumo – geriau pakeisti į Y“). Jei viskas puiku – pagirkite!
+3. <h3>Patarimas ${isToday ? 'likusiai dienai' : 'ateičiai'}</h3> – 1–2 konkretūs pasiūlymai pagal likusias kalorijas, baltymus ir skaidulas.
+
+Formatas: TIK grynas HTML (<h3>, <p>, <ul>, <li>, <strong>), jokio Markdown ar pasisveikinimo.`;
+
+            let responseText = await this.callGeminiAPI(promptText, null, null, false);
+            responseText = responseText.replace(/```html/gi, '').replace(/```/g, '').trim();
+            contentEl.innerHTML = responseText;
+        } catch (err) {
+            console.error('Today audit error:', err);
+            contentEl.innerHTML = `<div style="color:var(--danger); text-align:center;">Nepavyko įvertinti dienos.<br><small>${this.escapeHtml(err.message)}</small></div>`;
+        }
+    },
+
     async runDeepAnalysis() {
+        const modalTitle = document.querySelector('#deepAnalysisModal .modal-header h2');
+        if (modalTitle) modalTitle.innerText = `Gili Mitybos Analizė (${this.historyTimeframe} d.)`;
+
         this.showModal('deepAnalysisModal');
         const contentEl = document.getElementById('deepAnalysisContent');
         if (!contentEl) return;
@@ -2379,7 +2568,7 @@ Parašykite 1 trumpą, asmenišką ir motyvuojančią žinutę (iki 3 sakinių, 
             return;
         }
 
-        contentEl.innerHTML = `<div class="text-center" style="padding: 30px;"><span class="material-icons-round" style="animation: spin 2s linear infinite; font-size:32px; color:var(--primary); margin-bottom: 10px;">sync</span><br><div style="color:var(--text-muted);">Atliekamas išsamus auditas (${this.historyTimeframe} d.)...</div></div>`;
+        contentEl.innerHTML = `<div class="text-center" style="padding: 30px;"><span class="material-icons-round" style="animation: spin 2s linear infinite; font-size:32px; color:var(--primary); margin-bottom: 10px;">sync</span><br><div style="color:var(--text-muted);">Atliekamas išsamus valgių ir laiko auditas (${this.historyTimeframe} d.)...</div></div>`;
 
         try {
             const allDays = this.getCombinedDaysForProgress().filter(d => d.items && d.items.length > 0);
@@ -2390,44 +2579,40 @@ Parašykite 1 trumpą, asmenišką ir motyvuojančią žinutę (iki 3 sakinių, 
                 return;
             }
 
-            const historyLog = recentDays.map(dayData => {
-                const meals = (dayData.items || []).map(m => ({
-                    laikas: m.timestamp || 'Nenurodyta',
-                    valgis: this.inferMealSlot(m),
-                    pavadinimas: m.name || 'Nežinoma',
-                    kcal: Math.round(m.kcal || 0),
-                    baltymai: Math.round(m.protein || 0),
-                    riebalai: Math.round(m.fat || 0),
-                    angliavandeniai: Math.round(m.carbs || 0),
-                    skaidulos: Math.round((m.fiber || 0) * 10) / 10
-                }));
+            const patterns = this.summarizePeriodMealPatterns(recentDays);
+            const historyLog = recentDays.map(dayData => ({
+                data: dayData.date,
+                suvartota_kcal: Math.round(dayData.totalKcal || 0),
+                norma_kcal: Math.round(dayData.tdee || p.tdee || 0),
+                baltymai_viso: Math.round(dayData.totalProtein || 0),
+                riebalai_viso: Math.round(dayData.totalFat || 0),
+                angliavandeniai_viso: Math.round(dayData.totalCarbs || 0),
+                skaidulos_viso: Math.round((dayData.totalFiber || 0) * 10) / 10,
+                svoris_kg: dayData.weight || 'Neregistruota',
+                valgiai_pagal_metus: this.summarizeDayByMealSlots(dayData)
+            }));
 
-                return {
-                    data: dayData.date,
-                    suvartota_kcal: Math.round(dayData.totalKcal || 0),
-                    norma_kcal: Math.round(dayData.tdee || p.tdee || 0),
-                    skaidulos_viso: Math.round((dayData.totalFiber || 0) * 10) / 10,
-                    svoris_kg: dayData.weight || 'Neregistruota',
-                    patiekalai: meals
-                };
-            });
-
-            const promptText = `Esate atidus ir draugiškas mitybos analitikas. Atlikite mitybos auditą už paskutines dienas (vartotojas nesportuoja, svarbiausia mitybos kokybė ir sotumas).
+            const promptText = `Esate profesionalus, atidus ir sąžiningas mitybos analitikas. Atlikite išsamų mitybos auditą, YPAČ įvertindami KADA kokį maistą vartotojas valgo (Pusryčiai, Pietūs, Vakarienė, Užkandžiai). Vartotojas nesportuoja, todėl svarbiausia – tinkamas kalorijų paskirstymas per dieną, sotumas, baltymai ir skaidulos.
 
 Vartotojo profilis:
 - Tikslinė norma: ${p.tdee} kcal (B: ${p.macros.protein}g, R: ${p.macros.fat}g, A: ${p.macros.carbs}g, Skaidulos: ${p.macros.fiber}g)
 - Lytis: ${p.gender === 'male' ? 'Vyras' : 'Moteris'}, Ūgis/Svoris: ${p.height} cm / ${p.weight} kg
+- Pieno produktai vakare: ${p.avoidDairyInEvening ? 'Vartotojas stengiasi jų VENGITI vakarienei' : 'Leidžiami'}
 
-Istorija:
+Bendri laikotarpio dėsningumai:
+${JSON.stringify(patterns, null, 2)}
+
+Detali istorija pagal valgius:
 ${JSON.stringify(historyLog, null, 2)}
 
-Įvertinkite:
-1. Kalorijų ir valgymo režimo reguliarumą.
-2. Makroelementus, ypač baltymus ir skaidulas.
-3. Ką vartotojas daro gerai.
-4. 2-3 konkrečius, paprastus patarimus.
+Struktūra (naudokite šias <h3> antraštes):
+1. <h3>Valgymo ritmas ir kalorijų pasiskirstymas</h3> – įvertinkite Pusryčių, Pietų, Vakarienės ir Užkandžių proporcijas (%) bei valgymo laikus.
+2. <h3>Ką darote neteisingai (įpročių klaidos)</h3> – tiesiai, aiškiai ir su konkrečiais produktais iš istorijos nurodykite klaidas (pvz. per kaloringi ar saldūs užkandžiai, per sunki / angliavandeninga ar vėlyva vakarienė, praleidžiami pusryčiai, pieno produktai vakare jei jų vengia, mažai daržovių).
+3. <h3>Baltymai, skaidulos ir sotumas</h3> – kurių valgių metu labiausiai trūksta baltymų ar skaidulų.
+4. <h3>Kas pavyksta puikiai</h3> – pagirkite už gerus įpročius.
+5. <h3>3 konkretūs pakeitimai</h3> – labai praktiški pakaitalai (pvz. „Vietoje X užkandžiui rinkitės Y“).
 
-Formatas: grąžinkite TIK gryną HTML (<h3>, <p>, <ul>, <li>, <strong>), be Markdown žymų ar pasisveikinimo.`;
+Formatas: TIK grynas HTML (<h3>, <p>, <ul>, <li>, <strong>), be Markdown žymų ar pasisveikinimo.`;
 
             let responseText = await this.callGeminiAPI(promptText, null, null, false);
             responseText = responseText.replace(/```html/gi, '').replace(/```/g, '').trim();
@@ -2636,12 +2821,24 @@ Formatas: grąžinkite TIK gryną HTML (<h3>, <p>, <ul>, <li>, <strong>), be Mar
             ? `\nNENAUDOK šių neseniai siūlytų patiekalų: ${this.data.recentAiSuggestions.join(', ')}.`
             : '';
 
+        const eatenTodaySummary = (c.items && c.items.length > 0)
+            ? `\nKą vartotojas JAU suvalgė šią dieną (atsižvelk į tai, kad papildytum mitybą ir nekartotum to paties):\n${JSON.stringify(this.summarizeDayByMealSlots(c), null, 2)}`
+            : '';
+
+        const timingGuidance = mealType === 'dinner'
+            ? '\n- Vakarienė turėtų būti lengviau virškinama, su pakankamai baltymų ir daržovių/skaidulų, be perteklinio cukraus ar sunkių riebalų.'
+            : mealType === 'snack'
+                ? '\n- Užkandis turėtų būti sotus ir maistingas (su baltymais arba skaidulomis), ne „tuščios“ kalorijos.'
+                : mealType === 'breakfast'
+                    ? '\n- Pusryčiai turėtų suteikti energijos ir sotumo (baltymai + skaidulos).'
+                    : '\n- Pietūs turėtų būti subalansuotas pagrindinis dienos valgis.';
+
         const promptText = `Esate profesionalus mitybos asistentas. Sugeneruokite vieną skanų patiekalą (${mealTypeLt}).
 Biudžetas:
 - Šiam valgiui skirta ~${Math.round(targetVal)} kcal.
 - Likusiai dienai liko: ${Math.round(remainingKcal)} kcal (B: ${Math.round(remainingP)}g, R: ${Math.round(remainingF)}g, A: ${Math.round(remainingC)}g, Skaidulos: ${Math.round(remainingFib)}g).
-- Vartotojo pageidavimas / ingredientai: "${userPrompt || 'nėra'}".${tagsPrompt}${avoidedMealsPrompt}
-${restrictionPrompt}
+- Vartotojo pageidavimas / ingredientai: "${userPrompt || 'nėra'}".${tagsPrompt}${avoidedMealsPrompt}${timingGuidance}
+${restrictionPrompt}${eatenTodaySummary}
 
 Grąžinkite TIK JSON:
 {
@@ -2729,7 +2926,10 @@ Grąžinkite TIK JSON:
 
         document.getElementById('aiPhotoNoKeyWrapper').classList.toggle('hidden', hasApiKey);
         document.getElementById('aiPhotoActiveWrapper').classList.toggle('hidden', !hasApiKey);
-        if (hasApiKey) this.resetPhotoUpload(null);
+        if (hasApiKey) {
+            this.resetPhotoUpload(null);
+            this.selectMealSlot('aiPhotoMealSlotPills', this.getDefaultMealSlot());
+        }
 
         this.showModal('aiPhotoRecognitionModal');
     },
@@ -2846,7 +3046,7 @@ Grąžinkite TIK JSON:
         const consumed = {
             id: Date.now() + Math.floor(Math.random() * 100),
             timestamp: new Date().toLocaleTimeString('lt-LT', { hour: '2-digit', minute: '2-digit' }),
-            mealType: this.getDefaultMealSlot(),
+            mealType: this.getSelectedMealSlot('aiPhotoMealSlotPills'),
             name: `Foto: ${name}`,
             weight: 1,
             displayAmount: '1 porcija',

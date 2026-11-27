@@ -19,7 +19,7 @@
     <script>
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('sw.js?v=3.0').then((reg) => {
+                navigator.serviceWorker.register('sw.js?v=3.1').then((reg) => {
                     console.log('SW registruotas:', reg.scope);
                 }).catch((err) => {
                     console.log('SW klaida:', err);
@@ -39,7 +39,7 @@
     <!-- Chart.js -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 
-    <link rel="stylesheet" href="style.css?v=3.0">
+    <link rel="stylesheet" href="style.css?v=3.1">
     <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 </head>
 
@@ -525,7 +525,7 @@
                     <button class="btn btn-primary w-100" style="background: var(--danger);" onclick="app.resetApp()">Ištrinti ir atstatyti programėlę</button>
                 </div>
                 <div style="text-align: center; font-size: 11px; color: var(--text-muted); margin-top: 20px; opacity: 0.5;">
-                    Programėlės versija: 3.0
+                    Programėlės versija: 3.1
                 </div>
             </section>
 
@@ -1026,6 +1026,16 @@
                         </button>
                     </div>
 
+                    <div class="form-group" style="margin-bottom: 12px;">
+                        <label style="font-size: 12px; color: var(--text-muted);">Valgis:</label>
+                        <div class="meal-slot-pills" id="aiPhotoMealSlotPills">
+                            <button type="button" class="meal-slot-pill" data-slot="breakfast" onclick="app.selectMealSlot('aiPhotoMealSlotPills', 'breakfast')">Pusryčiai</button>
+                            <button type="button" class="meal-slot-pill" data-slot="lunch" onclick="app.selectMealSlot('aiPhotoMealSlotPills', 'lunch')">Pietūs</button>
+                            <button type="button" class="meal-slot-pill" data-slot="dinner" onclick="app.selectMealSlot('aiPhotoMealSlotPills', 'dinner')">Vakarienė</button>
+                            <button type="button" class="meal-slot-pill" data-slot="snack" onclick="app.selectMealSlot('aiPhotoMealSlotPills', 'snack')">Užkandis</button>
+                        </div>
+                    </div>
+
                     <button type="button" class="btn btn-primary w-100 mt-10" style="background: var(--success); font-size: 14px; padding: 10px;" onclick="app.addPhotoMealToLog()">
                         <span class="material-icons-round">check_circle</span> Įtraukti į suvestinę
                     </button>
@@ -1044,10 +1054,13 @@
                 <button class="icon-btn" onclick="app.closeModal('aiHubModal')"><span class="material-icons-round">close</span></button>
             </div>
             <div style="display: flex; flex-direction: column; gap: 12px; padding: 10px 0;">
-                <button class="btn btn-ai w-100" style="padding: 16px; font-size: 15px;" onclick="app.closeModal('aiHubModal'); app.generateMealSuggestion();">
+                <button class="btn btn-ai w-100" style="padding: 15px; font-size: 15px;" onclick="app.closeModal('aiHubModal'); app.generateMealSuggestion();">
                     <span class="material-icons-round">lightbulb</span> Pasiūlyti patiekalą / receptą
                 </button>
-                <button class="btn btn-primary w-100" style="background: linear-gradient(135deg, #ff5e62, #ff9966); border: none; padding: 16px; font-size: 15px;" onclick="app.closeModal('aiHubModal'); app.openPhotoRecognitionModal();">
+                <button class="btn btn-primary w-100" style="background: linear-gradient(135deg, #2ea043, #1f6feb); border: none; padding: 15px; font-size: 15px;" onclick="app.closeModal('aiHubModal'); app.runTodayMealAudit();">
+                    <span class="material-icons-round">fact_check</span> Įvertinti šios dienos valgius
+                </button>
+                <button class="btn btn-primary w-100" style="background: linear-gradient(135deg, #ff5e62, #ff9966); border: none; padding: 15px; font-size: 15px;" onclick="app.closeModal('aiHubModal'); app.openPhotoRecognitionModal();">
                     <span class="material-icons-round">photo_camera</span> Atpažinti maistą iš nuotraukos
                 </button>
             </div>
@@ -1164,7 +1177,7 @@
     <!-- Toast Notification Container -->
     <div id="toastContainer" class="toast-container"></div>
 
-    <script src="app.js?v=3.0"></script>
+    <script src="app.js?v=3.1"></script>
 </body>
 
 </html>
